@@ -103,6 +103,7 @@ jobs:
           import net.minecraft.sounds.SoundEvents;
           import net.minecraft.sounds.SoundSource;
           import net.minecraft.world.entity.LivingEntity;
+          import net.minecraft.world.entity.Mob;
           import net.minecraft.world.entity.player.Player;
           import net.minecraft.world.phys.Vec3;
           import net.neoforged.bus.api.SubscribeEvent;
@@ -134,7 +135,9 @@ jobs:
 
                   GRABBED.put(pid, target.getUUID());
                   target.setNoGravity(true);
-                  target.setNoAi(true);
+                  if (target instanceof Mob mob) {
+                      mob.setNoAi(true);
+                  }
                   target.setDeltaMovement(Vec3.ZERO);
                   DevourState.holding = true;
                   setCooldown(player, 500L);
@@ -156,7 +159,6 @@ jobs:
                   float maxHp = target.getMaxHealth();
 
                   player.getFoodData().eat(5, 0.0F);
-                  player.heal(3.0F);
 
                   level.sendParticles(ParticleTypes.HEART, target.getX(), target.getY() + 0.8D, target.getZ(), 8, 0.4D, 0.4D, 0.4D, 0.1D);
                   level.sendParticles(ParticleTypes.CRIT, target.getX(), target.getY() + 0.8D, target.getZ(), 12, 0.3D, 0.3D, 0.3D, 0.15D);
@@ -183,7 +185,9 @@ jobs:
                   if (!(entity instanceof LivingEntity target)) return;
 
                   target.setNoGravity(false);
-                  target.setNoAi(false);
+                  if (target instanceof Mob mob) {
+                      mob.setNoAi(false);
+                  }
               }
 
               private static LivingEntity findTarget(ServerPlayer player) {
@@ -245,7 +249,9 @@ jobs:
 
                       if (target.distanceTo(player) > 12.0D) {
                           target.setNoGravity(false);
-                          target.setNoAi(false);
+                          if (target instanceof Mob mob) {
+                              mob.setNoAi(false);
+                          }
                           it.remove();
                           DevourState.holding = false;
                           continue;
@@ -353,7 +359,7 @@ jobs:
           modId="puredevour"
           version="1.0.0"
           displayName="Pure Devour"
-          description='''原版风格抓取与吞噬。吞噬固定回复2.5个鸡腿和1.5颗心。支持大体型生物。'''
+          description='''原版风格抓取与吞噬。吞噬只回复饱食度，不回血。支持大体型生物。'''
 
           [[dependencies.puredevour]]
           modId="neoforge"
