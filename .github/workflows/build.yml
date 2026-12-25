@@ -25,6 +25,7 @@ jobs:
 
       - name: Generate Files and Build
         run: |
+          rm -rf puredevour
           mkdir -p puredevour/src/main/java/com/example/puredevour/client
           mkdir -p puredevour/src/main/resources/META-INF
           mkdir -p puredevour/src/main/resources/assets/puredevour/lang
@@ -86,11 +87,24 @@ jobs:
           }
           EOF
 
-          cat > src/main/java/com/example/puredevour/DevourState.java << 'EOF'
+          cat > src/main/java/com/example/puredevour/DevourProtection.java << 'EOF'
           package com.example.puredevour;
 
-          public class DevourState {
-              public static volatile boolean holding = false;
+          import net.minecraft.world.entity.projectile.EvokerFangs;
+          import net.neoforged.bus.api.SubscribeEvent;
+          import net.neoforged.fml.common.EventBusSubscriber;
+          import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
+
+          @EventBusSubscriber(modid = PureDevourMod.MODID)
+          public class DevourProtection {
+              @SubscribeEvent
+              public static void onIncomingDamage(LivingIncomingDamageEvent event) {
+                  if (event.getSource().getDirectEntity() instanceof EvokerFangs fangs) {
+                      if (fangs.getPersistentData().getBoolean("PureDevourFangs")) {
+                          event.setCanceled(true);
+                      }
+                  }
+              }
           }
           EOF
 
@@ -99,12 +113,19 @@ jobs:
 
           import net.minecraft.core.particles.ParticleTypes;
           import net.minecraft.server.MinecraftServer;
+          import net.minecraft.server.level.ServerLevel;
           import net.minecraft.server.level.ServerPlayer;
           import net.minecraft.sounds.SoundEvents;
           import net.minecraft.sounds.SoundSource;
+          import net.minecraft.util.Mth;
           import net.minecraft.world.entity.LivingEntity;
           import net.minecraft.world.entity.Mob;
           import net.minecraft.world.entity.player.Player;
+          import net.minecraft.world.entity.projectile.EvokerFangs;
+          import net.minecraft.world.level.ClipContext;
+          import net.minecraft.world.phys.AABB;
+          import net.minecraft.world.phys.BlockHitResult;
+          import net.minecraft.world.phys.HitResult;
           import net.minecraft.world.phys.Vec3;
           import net.neoforged.bus.api.SubscribeEvent;
           import net.neoforged.fml.common.EventBusSubscriber;
@@ -118,97 +139,89 @@ jobs:
 
           @EventBusSubscriber(modid = PureDevourMod.MODID)
           public class DevourManager {
-              private static final Map<UUID, UUID> GRABBED = new HashMap<>();
+              private static final Map<UUID, ActiveDevour> ACTIVE = new HashMap<>();
               private static final Map<UUID, Long> COOLDOWN = new HashMap<>();
 
-              public static void toggleGrab(ServerPlayer player) {
-                  if (isCooling(player)) return;
-                  UUID pid = player.getUUID();
-                  if (GRABBED.containsKey(pid)) {
-                      releaseTarget(player);
-                      setCooldown(player, 800L);
-                      return;
-                  }
+              private static class ActiveDevour {
+                  final UUID playerId;
+                  final UUID targetId;
+                  int ticks = 0;
 
-                  LivingEntity target = findTarget(player);
+                  ActiveDevour(UUID playerId, UUID targetId) {
+                      this.playerId = playerId;
+                      this.targetId = targetId;
+                  }
+              }
+
+              public static void castDevour(ServerPlayer player) {
+                  UUID pid = player.getUUID();
+                  if (isCooling(player) || ACTIVE.containsKey(pid)) return;
+
+                  LivingEntity target = findTarget(player, 8.0D);
                   if (target == null) return;
 
-                  GRABBED.put(pid, target.getUUID());
+                  float rawScale = Math.max(target.getBbWidth() * 1.15F, target.getBbHeight() * 0.85F);
+                  float scale = Mth.clamp(rawScale, 0.65F, 3.2F);
+
                   target.setNoGravity(true);
                   if (target instanceof Mob mob) {
                       mob.setNoAi(true);
                   }
                   target.setDeltaMovement(Vec3.ZERO);
-                  DevourState.holding = true;
-                  setCooldown(player, 500L);
+
+                  ServerLevel level = player.serverLevel();
+                  EvokerFangs fangs = new EvokerFangs(
+                      level,
+                      target.getX(),
+                      target.getY(),
+                      target.getZ(),
+                      target.getYRot(),
+                      0,
+                      player
+                  );
+                  fangs.getPersistentData().putFloat("DevourScale", scale);
+                  fangs.getPersistentData().putBoolean("PureDevourFangs", true);
+                  level.addFreshEntity(fangs);
+
+                  level.playSound(null, target.getX(), target.getY(), target.getZ(),
+                      SoundEvents.EVOKER_PREPARE_ATTACK, SoundSource.PLAYERS, 1.0F, 1.0F);
+
+                  ACTIVE.put(pid, new ActiveDevour(pid, target.getUUID()));
+                  setCooldown(player, 1800L);
               }
 
-              public static void devourTarget(ServerPlayer player) {
-                  UUID pid = player.getUUID();
-                  UUID tid = GRABBED.get(pid);
-                  if (tid == null) return;
-
-                  var level = player.serverLevel();
-                  var entity = level.getEntity(tid);
-                  if (!(entity instanceof LivingEntity target) || !target.isAlive()) {
-                      GRABBED.remove(pid);
-                      DevourState.holding = false;
-                      return;
-                  }
-
-                  float maxHp = target.getMaxHealth();
-
-                  player.getFoodData().eat(5, 0.0F);
-
-                  level.sendParticles(ParticleTypes.HEART, target.getX(), target.getY() + 0.8D, target.getZ(), 8, 0.4D, 0.4D, 0.4D, 0.1D);
-                  level.sendParticles(ParticleTypes.CRIT, target.getX(), target.getY() + 0.8D, target.getZ(), 12, 0.3D, 0.3D, 0.3D, 0.15D);
-                  level.playSound(null, player.getX(), player.getY(), player.getZ(), SoundEvents.GENERIC_EAT, SoundSource.PLAYERS, 1.0F, 0.8F);
-                  level.playSound(null, player.getX(), player.getY(), player.getZ(), SoundEvents.PLAYER_BURP, SoundSource.PLAYERS, 0.8F, 1.0F);
-
-                  target.hurt(player.damageSources().playerAttack(player), maxHp + 1000.0F);
-                  if (target.isAlive()) {
-                      target.discard();
-                  }
-
-                  GRABBED.remove(pid);
-                  DevourState.holding = false;
-                  setCooldown(player, 1000L);
-              }
-
-              private static void releaseTarget(ServerPlayer player) {
-                  UUID pid = player.getUUID();
-                  UUID tid = GRABBED.remove(pid);
-                  DevourState.holding = false;
-                  if (tid == null) return;
-
-                  var entity = player.serverLevel().getEntity(tid);
-                  if (!(entity instanceof LivingEntity target)) return;
-
-                  target.setNoGravity(false);
-                  if (target instanceof Mob mob) {
-                      mob.setNoAi(false);
-                  }
-              }
-
-              private static LivingEntity findTarget(ServerPlayer player) {
-                  Vec3 eye = player.getEyePosition();
+              private static LivingEntity findTarget(ServerPlayer player, double maxRange) {
+                  Vec3 start = player.getEyePosition();
                   Vec3 look = player.getLookAngle();
+                  Vec3 end = start.add(look.scale(maxRange));
+
+                  BlockHitResult blockHit = player.level().clip(new ClipContext(
+                      start, end, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player
+                  ));
+                  double maxDist = blockHit.getType() != HitResult.Type.MISS
+                      ? blockHit.getLocation().distanceTo(start)
+                      : maxRange;
+
                   LivingEntity best = null;
-                  double bestDist = 64.0D;
+                  double bestDist = maxDist;
 
                   var list = player.level().getEntitiesOfClass(
                       LivingEntity.class,
-                      player.getBoundingBox().inflate(8.0D),
+                      player.getBoundingBox().inflate(maxRange),
                       e -> !(e instanceof Player) && e.isAlive()
                   );
 
                   for (LivingEntity e : list) {
-                      Vec3 to = e.getBoundingBox().getCenter().subtract(eye);
-                      double dist = to.length();
-                      if (dist < 0.4D || dist > 8.0D) continue;
-                      double dot = to.normalize().dot(look);
-                      if (dot > 0.55D && dist < bestDist) {
-                          bestDist = dist;
+                      AABB box = e.getBoundingBox().inflate(Math.max(0.2D, e.getBbWidth() * 0.25D));
+                      var hit = box.clip(start, end);
+                      if (hit.isPresent()) {
+                          double dist = hit.get().distanceTo(start);
+                          if (dist <= maxRange && dist <= maxDist && dist < bestDist) {
+                              bestDist = dist;
+                              best = e;
+                          }
+                      } else if (box.contains(start) && bestDist > 0.0D) {
+                          bestDist = 0.0D;
                           best = e;
                       }
                   }
@@ -226,42 +239,81 @@ jobs:
 
               @SubscribeEvent
               public static void onServerTick(ServerTickEvent.Post event) {
-                  if (GRABBED.isEmpty()) return;
+                  if (ACTIVE.isEmpty()) return;
                   MinecraftServer server = ServerLifecycleHooks.getCurrentServer();
                   if (server == null) return;
 
-                  Iterator<Map.Entry<UUID, UUID>> it = GRABBED.entrySet().iterator();
+                  Iterator<Map.Entry<UUID, ActiveDevour>> it = ACTIVE.entrySet().iterator();
                   while (it.hasNext()) {
-                      Map.Entry<UUID, UUID> entry = it.next();
-                      ServerPlayer player = server.getPlayerList().getPlayer(entry.getKey());
+                      Map.Entry<UUID, ActiveDevour> entry = it.next();
+                      ActiveDevour ad = entry.getValue();
+
+                      ServerPlayer player = server.getPlayerList().getPlayer(ad.playerId);
                       if (player == null || !player.isAlive()) {
+                          unfreezeEntity(server, ad.targetId);
                           it.remove();
-                          DevourState.holding = false;
                           continue;
                       }
 
-                      var entity = player.serverLevel().getEntity(entry.getValue());
+                      ServerLevel level = player.serverLevel();
+                      var entity = level.getEntity(ad.targetId);
                       if (!(entity instanceof LivingEntity target) || !target.isAlive()) {
                           it.remove();
-                          DevourState.holding = false;
                           continue;
                       }
 
-                      if (target.distanceTo(player) > 12.0D) {
+                      if (target.distanceTo(player) > 24.0D) {
+                          unfreezeEntity(server, ad.targetId);
+                          it.remove();
+                          continue;
+                      }
+
+                      target.setNoGravity(true);
+                      if (target instanceof Mob mob) {
+                          mob.setNoAi(true);
+                      }
+                      target.setDeltaMovement(Vec3.ZERO);
+
+                      ad.ticks++;
+
+                      if (ad.ticks >= 20) {
+                          Vec3 pos = target.position();
+
+                          player.getFoodData().eat(6, 0.0F);
+
+                          level.sendParticles(ParticleTypes.HEART, pos.x, pos.y + target.getBbHeight() * 0.5D, pos.z,
+                              8, 0.3D, 0.3D, 0.3D, 0.1D);
+                          level.sendParticles(ParticleTypes.CRIT, pos.x, pos.y + target.getBbHeight() * 0.5D, pos.z,
+                              12, 0.3D, 0.3D, 0.3D, 0.15D);
+                          level.sendParticles(ParticleTypes.POOF, pos.x, pos.y + 0.2D, pos.z,
+                              8, 0.25D, 0.2D, 0.25D, 0.05D);
+
+                          level.playSound(null, pos.x, pos.y, pos.z,
+                              SoundEvents.EVOKER_FANGS_ATTACK, SoundSource.PLAYERS, 1.0F, 1.0F);
+                          level.playSound(null, player.getX(), player.getY(), player.getZ(),
+                              SoundEvents.GENERIC_EAT, SoundSource.PLAYERS, 1.0F, 0.8F);
+                          level.playSound(null, player.getX(), player.getY(), player.getZ(),
+                              SoundEvents.PLAYER_BURP, SoundSource.PLAYERS, 0.8F, 1.0F);
+
+                          target.stopRiding();
+                          target.ejectPassengers();
+                          target.discard();
+
+                          it.remove();
+                      }
+                  }
+              }
+
+              private static void unfreezeEntity(MinecraftServer server, UUID targetId) {
+                  for (ServerLevel level : server.getAllLevels()) {
+                      var entity = level.getEntity(targetId);
+                      if (entity instanceof LivingEntity target) {
                           target.setNoGravity(false);
                           if (target instanceof Mob mob) {
                               mob.setNoAi(false);
                           }
-                          it.remove();
-                          DevourState.holding = false;
-                          continue;
+                          return;
                       }
-
-                      Vec3 look = player.getLookAngle();
-                      Vec3 pos = player.position().add(look.scale(1.6D)).add(0.0D, player.getEyeHeight() - 0.4D, 0.0D);
-                      target.setPos(pos.x, pos.y, pos.z);
-                      target.setDeltaMovement(Vec3.ZERO);
-                      target.fallDistance = 0.0F;
                   }
               }
           }
@@ -280,8 +332,8 @@ jobs:
           import org.lwjgl.glfw.GLFW;
 
           public class KeyBindings {
-              public static final KeyMapping GRAB = new KeyMapping(
-                  "key.puredevour.grab",
+              public static final KeyMapping DEVOUR = new KeyMapping(
+                  "key.puredevour.devour",
                   InputConstants.Type.KEYSYM,
                   GLFW.GLFW_KEY_E,
                   "key.categories.puredevour"
@@ -291,7 +343,7 @@ jobs:
               public static class Register {
                   @SubscribeEvent
                   public static void onRegister(RegisterKeyMappingsEvent event) {
-                      event.register(GRAB);
+                      event.register(DEVOUR);
                   }
               }
           }
@@ -301,7 +353,6 @@ jobs:
           package com.example.puredevour.client;
 
           import com.example.puredevour.DevourManager;
-          import com.example.puredevour.DevourState;
           import com.example.puredevour.PureDevourMod;
           import net.minecraft.client.Minecraft;
           import net.minecraft.server.level.ServerPlayer;
@@ -320,20 +371,11 @@ jobs:
                   if (mc.player == null || mc.screen != null) return;
                   if (mc.getSingleplayerServer() == null) return;
 
-                  while (KeyBindings.GRAB.consumeClick()) {
+                  while (KeyBindings.DEVOUR.consumeClick()) {
                       runOnServer(mc, server -> {
                           ServerPlayer sp = server.getPlayerList().getPlayer(mc.player.getUUID());
-                          if (sp != null) DevourManager.toggleGrab(sp);
+                          if (sp != null) DevourManager.castDevour(sp);
                       });
-                  }
-
-                  if (DevourState.holding) {
-                      while (mc.options.keyUse.consumeClick()) {
-                          runOnServer(mc, server -> {
-                              ServerPlayer sp = server.getPlayerList().getPlayer(mc.player.getUUID());
-                              if (sp != null) DevourManager.devourTarget(sp);
-                          });
-                      }
                   }
               }
 
@@ -350,6 +392,53 @@ jobs:
           }
           EOF
 
+          cat > src/main/java/com/example/puredevour/client/ScaledFangsRenderer.java << 'EOF'
+          package com.example.puredevour.client;
+
+          import com.mojang.blaze3d.vertex.PoseStack;
+          import net.minecraft.client.renderer.MultiBufferSource;
+          import net.minecraft.client.renderer.entity.EntityRendererProvider;
+          import net.minecraft.client.renderer.entity.EvokerFangsRenderer;
+          import net.minecraft.world.entity.projectile.EvokerFangs;
+
+          public class ScaledFangsRenderer extends EvokerFangsRenderer {
+              public ScaledFangsRenderer(EntityRendererProvider.Context context) {
+                  super(context);
+              }
+
+              @Override
+              public void render(EvokerFangs entity, float entityYaw, float partialTicks, PoseStack poseStack, MultiBufferSource buffer, int packedLight) {
+                  float scale = entity.getPersistentData().getFloat("DevourScale");
+                  if (scale <= 0.0F) {
+                      scale = 1.0F;
+                  }
+                  poseStack.pushPose();
+                  poseStack.scale(scale, scale, scale);
+                  super.render(entity, entityYaw, partialTicks, poseStack, buffer, packedLight);
+                  poseStack.popPose();
+              }
+          }
+          EOF
+
+          cat > src/main/java/com/example/puredevour/client/ClientSetup.java << 'EOF'
+          package com.example.puredevour.client;
+
+          import com.example.puredevour.PureDevourMod;
+          import net.minecraft.world.entity.EntityType;
+          import net.neoforged.api.distmarker.Dist;
+          import net.neoforged.bus.api.SubscribeEvent;
+          import net.neoforged.fml.common.EventBusSubscriber;
+          import net.neoforged.neoforge.client.event.EntityRenderersEvent;
+
+          @EventBusSubscriber(modid = PureDevourMod.MODID, value = Dist.CLIENT)
+          public class ClientSetup {
+              @SubscribeEvent
+              public static void onRegisterRenderers(EntityRenderersEvent.RegisterRenderers event) {
+                  event.registerEntityRenderer(EntityType.EVOKER_FANGS, ScaledFangsRenderer::new);
+              }
+          }
+          EOF
+
           cat > src/main/resources/META-INF/neoforge.mods.toml << 'EOF'
           modLoader="javafml"
           loaderVersion="[4,)"
@@ -359,7 +448,7 @@ jobs:
           modId="puredevour"
           version="1.0.0"
           displayName="Pure Devour"
-          description='''原版风格抓取与吞噬。吞噬只回复饱食度，不回血。支持大体型生物。'''
+          description='''8格准星召唤随体型缩放的幻魔者尖牙吞噬生物，回复3个鸡腿，不掉落物品。'''
 
           [[dependencies.puredevour]]
           modId="neoforge"
@@ -387,14 +476,14 @@ jobs:
 
           cat > src/main/resources/assets/puredevour/lang/zh_cn.json << 'EOF'
           {
-            "key.puredevour.grab": "抓取/放开生物",
+            "key.puredevour.devour": "吞噬技能（尖牙）",
             "key.categories.puredevour": "纯吞噬模组"
           }
           EOF
 
           cat > src/main/resources/assets/puredevour/lang/en_us.json << 'EOF'
           {
-            "key.puredevour.grab": "Grab/Release Mob",
+            "key.puredevour.devour": "Devour Skill (Fangs)",
             "key.categories.puredevour": "Pure Devour"
           }
           EOF
