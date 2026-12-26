@@ -54,7 +54,7 @@ jobs:
               id 'net.neoforged.moddev' version '2.0.78'
           }
 
-          version = '1.1.2'
+          version = '1.0.0'
           group = 'com.example.puredevour'
           base { archivesName = 'puredevour' }
 
@@ -84,147 +84,180 @@ jobs:
           @Mod(PureDevourMod.MODID)
           public class PureDevourMod {
               public static final String MODID = "puredevour";
-              public static final String VERSION = "1.1.2";
-
-              public PureDevourMod() {
-                  System.out.println("[PureDevour] 模组已加载，版本 " + VERSION);
-              }
           }
           EOF
 
-          cat > src/main/java/com/example/puredevour/DevourManager.java << 'EOF'
+          cat > src/main/java/com/example/puredevour/ChestDevourState.java << 'EOF'
           package com.example.puredevour;
 
+          import net.minecraft.world.phys.Vec3;
+
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.UUID;
+
+          public class ChestDevourState {
+              public static class TargetVisual {
+                  public UUID entityId;
+                  public Vec3 currentPos;
+                  public float height;
+                  public boolean swallowed;
+              }
+
+              public static class SessionVisual {
+                  public UUID playerId;
+                  public float chestOpen;
+                  public float tentacleExtend;
+                  public final List<TargetVisual> targets = new ArrayList<>();
+              }
+
+              public static volatile SessionVisual current = null;
+          }
+          EOF
+
+          cat > src/main/java/com/example/puredevour/ChestDevourManager.java << 'EOF'
+          package com.example.puredevour;
+
+          import net.minecraft.core.particles.ParticleTypes;
           import net.minecraft.server.MinecraftServer;
           import net.minecraft.server.level.ServerLevel;
           import net.minecraft.server.level.ServerPlayer;
           import net.minecraft.sounds.SoundEvents;
           import net.minecraft.sounds.SoundSource;
-          import net.minecraft.world.effect.MobEffectInstance;
-          import net.minecraft.world.effect.MobEffects;
+          import net.minecraft.util.Mth;
           import net.minecraft.world.entity.LivingEntity;
           import net.minecraft.world.entity.Mob;
-          import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
-          import net.minecraft.world.entity.boss.wither.WitherBoss;
+          import net.minecraft.world.entity.Ownable;
+          import net.minecraft.world.entity.TamableAnimal;
           import net.minecraft.world.entity.player.Player;
-          import net.minecraft.world.level.ClipContext;
-          import net.minecraft.world.phys.AABB;
-          import net.minecraft.world.phys.BlockHitResult;
-          import net.minecraft.world.phys.HitResult;
+          import net.minecraft.world.food.FoodData;
           import net.minecraft.world.phys.Vec3;
           import net.neoforged.bus.api.SubscribeEvent;
           import net.neoforged.fml.common.EventBusSubscriber;
           import net.neoforged.neoforge.event.tick.ServerTickEvent;
-          import net.neoforged.neoforge.network.PacketDistributor;
           import net.neoforged.neoforge.server.ServerLifecycleHooks;
 
+          import java.util.ArrayList;
+          import java.util.Comparator;
           import java.util.HashMap;
           import java.util.Iterator;
+          import java.util.List;
           import java.util.Map;
           import java.util.UUID;
 
           @EventBusSubscriber(modid = PureDevourMod.MODID)
-          public class DevourManager {
-
-              // 时间轴（刻）：0~14 黑洞长大 -> 14 吞噬 -> 客户端 16 起缩小 -> 36 消失
-              // 全程 36 刻 = 1.8 秒，不超过 2 秒
-              public static final int GROW_TICKS = 14;
-              public static final int DEVOUR_TICK = 14;
-              public static final int TOTAL_TICKS = 36;
-
-              private static final Map<UUID, ActiveDevour> ACTIVE = new HashMap<>();
+          public class ChestDevourManager {
+              private static final long DURATION_MS = 3000L;
               private static final Map<UUID, Long> COOLDOWN = new HashMap<>();
+              private static final List<Session> SESSIONS = new ArrayList<>();
 
-              private static class ActiveDevour {
+              private static class TargetData {
+                  final UUID entityId;
+                  final Vec3 startPos;
+                  final float height;
+                  boolean swallowed = false;
+
+                  TargetData(UUID entityId, Vec3 startPos, float height) {
+                      this.entityId = entityId;
+                      this.startPos = startPos;
+                      this.height = height;
+                  }
+              }
+
+              private static class Session {
                   final UUID playerId;
-                  final UUID targetId;
-                  int ticks = 0;
+                  final long startTime;
+                  final List<TargetData> targets = new ArrayList<>();
 
-                  ActiveDevour(UUID playerId, UUID targetId) {
+                  Session(UUID playerId, long startTime) {
                       this.playerId = playerId;
-                      this.targetId = targetId;
+                      this.startTime = startTime;
                   }
               }
 
-              public static void castDevour(ServerPlayer player) {
+              public static void castChestDevour(ServerPlayer player) {
                   UUID pid = player.getUUID();
-                  if (isCooling(player) || ACTIVE.containsKey(pid)) return;
+                  if (isCooling(player)) return;
 
-                  LivingEntity target = findTarget(player, 8.0D);
-                  if (target == null) return;
-                  if (isBoss(target)) return;
-
-                  // 锁定：技能期间不能移动、不能攻击
-                  freeze(target);
-
-                  target.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, 20, 4, false, true, true));
-                  target.addEffect(new MobEffectInstance(MobEffects.BLINDNESS, 20, 0, false, true, true));
-
-                  // 黑洞从目标中心长出，要能完全包住整个碰撞箱：取碰撞箱外接球的半径，再留 6% 余量
-                  double w = target.getBbWidth();
-                  double h = target.getBbHeight();
-                  float radius = (float) (0.5D * Math.sqrt(2.0D * w * w + h * h) * 1.06D);
-
-                  ServerLevel level = player.serverLevel();
-                  level.playSound(null, target.getX(), target.getY(), target.getZ(),
-                      SoundEvents.EVOKER_PREPARE_ATTACK, SoundSource.PLAYERS, 1.0F, 1.0F);
-
-                  // 纯客户端渲染：只把位置和大小发给追这个目标的玩家，世界不生成任何实体
-                  PacketDistributor.sendToPlayersTrackingEntity(target,
-                      new DevourNetwork.BlackHoleFx(target.getX(), target.getY() + h * 0.5D, target.getZ(), radius));
-
-                  ACTIVE.put(pid, new ActiveDevour(pid, target.getUUID()));
-                  setCooldown(player, 1800L);
-              }
-
-              private static void freeze(LivingEntity target) {
-                  target.setNoGravity(true);
-                  if (target instanceof Mob mob) {
-                      mob.setNoAi(true);
-                  }
-                  target.setDeltaMovement(Vec3.ZERO);
-              }
-
-              private static boolean isBoss(LivingEntity entity) {
-                  return entity instanceof EnderDragon || entity instanceof WitherBoss;
-              }
-
-              private static LivingEntity findTarget(ServerPlayer player, double maxRange) {
-                  Vec3 start = player.getEyePosition();
+                  Vec3 eye = player.getEyePosition();
                   Vec3 look = player.getLookAngle();
-                  Vec3 end = start.add(look.scale(maxRange));
 
-                  BlockHitResult blockHit = player.level().clip(new ClipContext(
-                      start, end, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player
-                  ));
-                  double maxDist = blockHit.getType() != HitResult.Type.MISS
-                      ? blockHit.getLocation().distanceTo(start)
-                      : maxRange;
-
-                  LivingEntity best = null;
-                  double bestDist = maxDist;
-
+                  List<LivingEntity> candidates = new ArrayList<>();
                   var list = player.level().getEntitiesOfClass(
                       LivingEntity.class,
-                      player.getBoundingBox().inflate(maxRange),
-                      e -> !(e instanceof Player) && e.isAlive()
+                      player.getBoundingBox().inflate(10.5D),
+                      e -> isValidTarget(player, e, eye, look)
                   );
+                  candidates.addAll(list);
+                  candidates.sort(Comparator.comparingDouble(e -> e.distanceToSqr(player)));
 
-                  for (LivingEntity e : list) {
-                      AABB box = e.getBoundingBox().inflate(Math.max(0.2D, e.getBbWidth() * 0.25D));
-                      var hit = box.clip(start, end);
-                      if (hit.isPresent()) {
-                          double dist = hit.get().distanceTo(start);
-                          if (dist <= maxRange && dist <= maxDist && dist < bestDist) {
-                              bestDist = dist;
-                              best = e;
+                  if (candidates.isEmpty()) return;
+
+                  int limit = Math.min(10, candidates.size());
+                  long now = System.currentTimeMillis();
+                  Session session = new Session(pid, now);
+
+                  for (int i = 0; i < limit; i++) {
+                      LivingEntity target = candidates.get(i);
+                      session.targets.add(new TargetData(target.getUUID(), target.position(), target.getBbHeight()));
+                      target.setNoGravity(true);
+                      if (target instanceof Mob mob) {
+                          mob.setNoAi(true);
+                      }
+                      target.setDeltaMovement(Vec3.ZERO);
+                      target.fallDistance = 0.0F;
+                  }
+
+                  SESSIONS.add(session);
+                  setCooldown(player, 4000L);
+
+                  ServerLevel level = player.serverLevel();
+                  level.playSound(null, player.getX(), player.getY(), player.getZ(),
+                      SoundEvents.EVOKER_PREPARE_SUMMON, SoundSource.PLAYERS, 1.2F, 0.7F);
+                  level.playSound(null, player.getX(), player.getY(), player.getZ(),
+                      SoundEvents.CONDUIT_ACTIVATE, SoundSource.PLAYERS, 0.8F, 1.1F);
+              }
+
+              private static boolean isValidTarget(ServerPlayer player, LivingEntity e, Vec3 eye, Vec3 look) {
+                  if (e == player || !e.isAlive()) return false;
+                  if (e instanceof Player) return false;
+                  if (e instanceof TamableAnimal tame && tame.isTame()) return false;
+                  if (e instanceof Ownable ownable && ownable.getOwner() != null) return false;
+
+                  Vec3 center = e.getBoundingBox().getCenter();
+                  Vec3 to = center.subtract(eye);
+                  double dist = to.length();
+                  if (dist < 0.2D || dist > 10.0D) return false;
+
+                  double dot = to.normalize().dot(look);
+                  return dot >= 0.52D;
+              }
+
+              private static void applyNutrition(ServerPlayer player, float chickenLegs) {
+                  float hungerToAdd = chickenLegs * 2.0F;
+                  FoodData food = player.getFoodData();
+
+                  float curHunger = food.getFoodLevel();
+                  float hungerSpace = 20.0F - curHunger;
+                  float addHunger = Math.min(hungerToAdd, hungerSpace);
+                  food.setFoodLevel((int) Math.round(curHunger + addHunger));
+
+                  float overflowHunger = hungerToAdd - addHunger;
+                  if (overflowHunger > 0.001F) {
+                      float satToAdd = overflowHunger * 2.0F;
+                      float curSat = food.getSaturationLevel();
+                      float satSpace = Math.max(0.0F, 20.0F - curSat);
+                      float addSat = Math.min(satToAdd, satSpace);
+                      food.setSaturation(curSat + addSat);
+
+                      float overflowSat = satToAdd - addSat;
+                      if (overflowSat > 0.001F) {
+                          float heal = overflowSat * 0.5F;
+                          if (heal > 0.0F && player.getHealth() < player.getMaxHealth()) {
+                              player.heal(heal);
                           }
-                      } else if (box.contains(start) && bestDist > 0.0D) {
-                          bestDist = 0.0D;
-                          best = e;
                       }
                   }
-                  return best;
               }
 
               private static boolean isCooling(ServerPlayer player) {
@@ -238,260 +271,140 @@ jobs:
 
               @SubscribeEvent
               public static void onServerTick(ServerTickEvent.Post event) {
-                  if (ACTIVE.isEmpty()) return;
+                  if (SESSIONS.isEmpty()) {
+                      ChestDevourState.current = null;
+                      return;
+                  }
+
                   MinecraftServer server = ServerLifecycleHooks.getCurrentServer();
                   if (server == null) return;
 
-                  Iterator<Map.Entry<UUID, ActiveDevour>> it = ACTIVE.entrySet().iterator();
+                  long now = System.currentTimeMillis();
+                  ChestDevourState.SessionVisual visual = new ChestDevourState.SessionVisual();
+
+                  Iterator<Session> it = SESSIONS.iterator();
                   while (it.hasNext()) {
-                      Map.Entry<UUID, ActiveDevour> entry = it.next();
-                      ActiveDevour ad = entry.getValue();
+                      Session session = it.next();
+                      long elapsed = now - session.startTime;
 
-                      ServerPlayer player = server.getPlayerList().getPlayer(ad.playerId);
+                      if (elapsed >= DURATION_MS) {
+                          unfreezeAll(server, session);
+                          it.remove();
+                          continue;
+                      }
+
+                      ServerPlayer player = server.getPlayerList().getPlayer(session.playerId);
                       if (player == null || !player.isAlive()) {
-                          unfreezeEntity(server, ad.targetId);
+                          unfreezeAll(server, session);
                           it.remove();
                           continue;
                       }
 
-                      ServerLevel level = player.serverLevel();
-                      var entity = level.getEntity(ad.targetId);
-                      if (!(entity instanceof LivingEntity target) || !target.isAlive()) {
-                          it.remove();
-                          continue;
+                      float chestOpen;
+                      if (elapsed < 600L) {
+                          chestOpen = elapsed / 600.0F;
+                      } else if (elapsed < 2400L) {
+                          chestOpen = 1.0F;
+                      } else {
+                          chestOpen = 1.0F - (elapsed - 2400L) / 600.0F;
                       }
+                      chestOpen = Mth.clamp(chestOpen, 0.0F, 1.0F);
 
-                      if (target.distanceTo(player) > 24.0D) {
-                          unfreezeEntity(server, ad.targetId);
-                          it.remove();
-                          continue;
+                      float extend;
+                      if (elapsed < 300L) {
+                          extend = 0.0F;
+                      } else if (elapsed < 700L) {
+                          extend = (elapsed - 300L) / 400.0F;
+                      } else if (elapsed < 2200L) {
+                          extend = 1.0F;
+                      } else {
+                          extend = 1.0F - (elapsed - 2200L) / 400.0F;
                       }
+                      extend = Mth.clamp(extend, 0.0F, 1.0F);
 
-                      ad.ticks++;
+                      visual.playerId = session.playerId;
+                      visual.chestOpen = chestOpen;
+                      visual.tentacleExtend = extend;
+                      visual.targets.clear();
 
-                      if (ad.ticks < DEVOUR_TICK) {
-                          freeze(target);
-                          continue;
-                      }
+                      Vec3 chestPos = player.position().add(0.0D, 1.15D, 0.0D);
 
-                      // 黑洞已经涨到能完全包住目标，这一刻就是“吞噬”
-                      Vec3 pos = target.position().add(0.0D, target.getBbHeight() * 0.5D, 0.0D);
+                      for (TargetData td : session.targets) {
+                          var entity = player.serverLevel().getEntity(td.entityId);
+                          if (entity instanceof LivingEntity target && target.isAlive() && !td.swallowed) {
+                              if (elapsed >= 1800L) {
+                                  td.swallowed = true;
+                                  applyNutrition(player, 1.0F);
 
-                      restoreAfterDevour(player);
+                                  Vec3 pos = target.position();
+                                  ServerLevel level = player.serverLevel();
+                                  level.sendParticles(ParticleTypes.HEART, pos.x, pos.y + td.height * 0.5D, pos.z,
+                                      6, 0.3D, 0.3D, 0.3D, 0.1D);
+                                  level.sendParticles(ParticleTypes.CRIT, pos.x, pos.y + td.height * 0.5D, pos.z,
+                                      8, 0.3D, 0.3D, 0.3D, 0.15D);
+                                  level.sendParticles(ParticleTypes.POOF, pos.x, pos.y + 0.2D, pos.z,
+                                      6, 0.25D, 0.2D, 0.25D, 0.05D);
 
+                                  level.playSound(null, pos.x, pos.y, pos.z,
+                                      SoundEvents.EVOKER_FANGS_ATTACK, SoundSource.PLAYERS, 1.0F, 0.9F);
+                                  level.playSound(null, player.getX(), player.getY(), player.getZ(),
+                                      SoundEvents.GENERIC_EAT, SoundSource.PLAYERS, 1.0F, 0.8F);
 
-                      level.playSound(null, player.getX(), player.getY(), player.getZ(),
-                          SoundEvents.PLAYER_BURP, SoundSource.PLAYERS, 0.8F, 1.0F);
+                                  target.stopRiding();
+                                  target.ejectPassengers();
+                                  target.discard();
+                                  continue;
+                              }
 
-                      target.stopRiding();
-                      target.ejectPassengers();
-                      target.discard();
+                              float pullP = Mth.clamp((elapsed - 700L) / 1100.0F, 0.0F, 1.0F);
+                              float smooth = pullP * pullP * (3.0F - 2.0F * pullP);
 
-                      it.remove();
-                  }
-              }
+                              Vec3 startCenter = td.startPos.add(0.0D, td.height * 0.5D, 0.0D);
+                              Vec3 curCenter = startCenter.lerp(chestPos, smooth);
+                              Vec3 feetPos = curCenter.subtract(0.0D, td.height * 0.5D, 0.0D);
 
-              private static void restoreAfterDevour(ServerPlayer player) {
-                  // 每次吞噬固定回复 6 点饥饿值（3 个鸡腿）
-                  // 饥饿值已满时这 6 点加不进去，所以把没加进饥饿值的部分等量转成饱和度
-                  final int amount = 6;
-                  var food = player.getFoodData();
+                              target.setNoGravity(true);
+                              if (target instanceof Mob mob) {
+                                  mob.setNoAi(true);
+                              }
+                              target.setPos(feetPos.x, feetPos.y, feetPos.z);
+                              target.setDeltaMovement(Vec3.ZERO);
+                              target.fallDistance = 0.0F;
 
-                  int before = food.getFoodLevel();
-                  int after = Math.min(20, before + amount);
-                  int foodGain = after - before;
-                  food.setFoodLevel(after);
-
-                  int satGain = amount - foodGain;
-                  if (satGain > 0) {
-                      float newSat = Math.min(food.getSaturationLevel() + (float) satGain, (float) after);
-                      food.setSaturation(newSat);
-                  }
-              }
-
-              private static void unfreezeEntity(MinecraftServer server, UUID targetId) {
-                  for (ServerLevel level : server.getAllLevels()) {
-                      var entity = level.getEntity(targetId);
-                      if (entity instanceof LivingEntity target) {
-                          target.setNoGravity(false);
-                          if (target instanceof Mob mob) {
-                              mob.setNoAi(false);
+                              ChestDevourState.TargetVisual tv = new ChestDevourState.TargetVisual();
+                              tv.entityId = td.entityId;
+                              tv.currentPos = target.position();
+                              tv.height = td.height;
+                              tv.swallowed = false;
+                              visual.targets.add(tv);
                           }
-                          return;
+                      }
+
+                      ChestDevourState.current = visual;
+                      break;
+                  }
+
+                  if (SESSIONS.isEmpty()) {
+                      ChestDevourState.current = null;
+                  }
+              }
+
+              private static void unfreezeAll(MinecraftServer server, Session session) {
+                  for (TargetData td : session.targets) {
+                      if (td.swallowed) continue;
+                      for (ServerLevel level : server.getAllLevels()) {
+                          var e = level.getEntity(td.entityId);
+                          if (e instanceof LivingEntity target) {
+                              target.setNoGravity(false);
+                              if (target instanceof Mob mob) {
+                                  mob.setNoAi(false);
+                              }
+                              break;
+                          }
                       }
                   }
               }
           }
-          EOF
-
-          cat > src/main/java/com/example/puredevour/client/ClientBlackHoles.java << 'EOF'
-          package com.example.puredevour.client;
-
-          import net.minecraft.client.Minecraft;
-
-          import java.util.List;
-          import java.util.concurrent.CopyOnWriteArrayList;
-
-          public final class ClientBlackHoles {
-
-              // 与服务端同一套时间轴：0~14 长大，14~16 保持，16~36 缩小
-              public static final int GROW_TICKS = 14;
-              public static final int SHRINK_START = 16;
-              public static final int TOTAL_TICKS = 36;
-
-              public static final class Hole {
-                  public final double x;
-                  public final double y;
-                  public final double z;
-                  public final float radius;
-                  public final long startTick;
-
-                  Hole(double x, double y, double z, float radius, long startTick) {
-                      this.x = x;
-                      this.y = y;
-                      this.z = z;
-                      this.radius = radius;
-                      this.startTick = startTick;
-                  }
-
-                  // t 是自出现起经过的刻数（可带小数），返回这一刻的半径
-                  public float radiusAt(float t) {
-                      if (t < 0.0F || t >= TOTAL_TICKS) return 0.0F;
-                      if (t <= GROW_TICKS) {
-                          float p = t / (float) GROW_TICKS;
-                          float e = 1.0F - (1.0F - p) * (1.0F - p);
-                          return radius * e;
-                      }
-                      if (t <= SHRINK_START) {
-                          return radius;
-                      }
-                      float q = (t - SHRINK_START) / (float) (TOTAL_TICKS - SHRINK_START);
-                      float e = (1.0F - q) * (1.0F - q);
-                      return radius * e;
-                  }
-              }
-
-              private static final List<Hole> HOLES = new CopyOnWriteArrayList<>();
-
-              private ClientBlackHoles() {}
-
-              public static void add(double x, double y, double z, float radius) {
-                  Minecraft mc = Minecraft.getInstance();
-                  if (mc.level == null) return;
-                  HOLES.add(new Hole(x, y, z, radius, mc.level.getGameTime()));
-              }
-
-              public static List<Hole> all() {
-                  return HOLES;
-              }
-
-              public static void cleanup(long now) {
-                  HOLES.removeIf(h -> now - h.startTick >= TOTAL_TICKS);
-              }
-          }
-          EOF
-
-          cat > src/main/java/com/example/puredevour/client/BlackHoleRenderer.java << 'EOF'
-          package com.example.puredevour.client;
-
-          import com.example.puredevour.PureDevourMod;
-          import com.mojang.blaze3d.vertex.PoseStack;
-          import com.mojang.blaze3d.vertex.VertexConsumer;
-          import net.minecraft.client.Minecraft;
-          import net.minecraft.client.renderer.MultiBufferSource;
-          import net.minecraft.client.renderer.RenderType;
-          import net.minecraft.client.renderer.texture.OverlayTexture;
-          import net.minecraft.resources.ResourceLocation;
-          import net.minecraft.world.phys.Vec3;
-          import net.neoforged.api.distmarker.Dist;
-          import net.neoforged.bus.api.SubscribeEvent;
-          import net.neoforged.fml.common.EventBusSubscriber;
-          import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
-
-          import java.util.List;
-
-          @EventBusSubscriber(modid = PureDevourMod.MODID, value = Dist.CLIENT)
-          public class BlackHoleRenderer {
-
-              // 用原版黑混凝土贴图当黑球贴图，不改任何资源文件
-              private static final ResourceLocation TEX = ResourceLocation.withDefaultNamespace("textures/block/black_concrete.png");
-              private static final int SEG_U = 24;
-              private static final int SEG_V = 12;
-              private static final int FULL_BRIGHT = 0xF000F0;
-
-              @SubscribeEvent
-              public static void onRenderStage(RenderLevelStageEvent event) {
-                  if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS) return;
-
-                  Minecraft mc = Minecraft.getInstance();
-                  if (mc.level == null) return;
-
-                  List<ClientBlackHoles.Hole> holes = ClientBlackHoles.all();
-                  if (holes.isEmpty()) return;
-
-                  float partial = event.getPartialTick();
-                  long gameTime = mc.level.getGameTime();
-                  Vec3 cam = event.getCamera().getPosition();
-                  PoseStack pose = event.getPoseStack();
-
-                  MultiBufferSource.BufferSource buffers = mc.renderBuffers().bufferSource();
-                  RenderType solid = RenderType.entitySolid(TEX);
-                  RenderType glint = RenderType.entityGlint();
-
-                  for (ClientBlackHoles.Hole hole : holes) {
-                      float t = (gameTime - hole.startTick) + partial;
-                      float r = hole.radiusAt(t);
-                      if (r <= 0.0F) continue;
-
-                      pose.pushPose();
-                      pose.translate(hole.x - cam.x, hole.y - cam.y, hole.z - cam.z);
-
-                      // 第一层：纯黑球体
-                      drawSphere(pose, buffers.getBuffer(solid), r);
-                      buffers.endBatch(solid);
-
-                      // 第二层：同一位置同一大小再画一遍，用附魔光渲染类型，得到紫色光壳
-                      drawSphere(pose, buffers.getBuffer(glint), r);
-                      buffers.endBatch(glint);
-
-                      pose.popPose();
-                  }
-
-                  ClientBlackHoles.cleanup(gameTime);
-              }
-
-              private static void drawSphere(PoseStack pose, VertexConsumer vc, float radius) {
-                  PoseStack.Pose p = pose.last();
-                  for (int i = 0; i < SEG_V; i++) {
-                      float v0 = (float) i / SEG_V;
-                      float v1 = (float) (i + 1) / SEG_V;
-                      float phi0 = (float) (Math.PI * (v0 - 0.5));
-                      float phi1 = (float) (Math.PI * (v1 - 0.5));
-                      for (int j = 0; j < SEG_U; j++) {
-                          float u0 = (float) j / SEG_U;
-                          float u1 = (float) (j + 1) / SEG_U;
-                          float th0 = (float) (Math.PI * 2.0 * u0);
-                          float th1 = (float) (Math.PI * 2.0 * u1);
-                          vertex(vc, p, radius, phi0, th0, u0, v0);
-                          vertex(vc, p, radius, phi1, th0, u0, v1);
-                          vertex(vc, p, radius, phi1, th1, u1, v1);
-                          vertex(vc, p, radius, phi0, th1, u1, v0);
-                      }
-                  }
-              }
-
-              private static void vertex(VertexConsumer vc, PoseStack.Pose p, float radius, float phi, float theta, float u, float v) {
-                  float nx = (float) (Math.cos(phi) * Math.cos(theta));
-                  float ny = (float) Math.sin(phi);
-                  float nz = (float) (Math.cos(phi) * Math.sin(theta));
-                  vc.addVertex(p, nx * radius, ny * radius, nz * radius)
-                      .setColor(1.0F, 1.0F, 1.0F, 1.0F)
-                      .setUv(u, v)
-                      .setOverlay(OverlayTexture.NO_OVERLAY)
-                      .setLight(FULL_BRIGHT)
-                      .setNormal(p, nx, ny, nz);
-              }
- }
           EOF
 
           cat > src/main/java/com/example/puredevour/client/KeyBindings.java << 'EOF'
@@ -527,14 +440,27 @@ jobs:
           cat > src/main/java/com/example/puredevour/client/ClientEvents.java << 'EOF'
           package com.example.puredevour.client;
 
-          import com.example.puredevour.DevourManager;
+          import com.example.puredevour.ChestDevourManager;
+          import com.example.puredevour.ChestDevourState;
           import com.example.puredevour.PureDevourMod;
+          import com.mojang.blaze3d.vertex.PoseStack;
+          import com.mojang.math.Axis;
+          import net.minecraft.client.Camera;
           import net.minecraft.client.Minecraft;
+          import net.minecraft.client.renderer.LightTexture;import net.minecraft.client.renderer.MultiBufferSource;
+          import net.minecraft.client.renderer.texture.OverlayTexture;
           import net.minecraft.server.level.ServerPlayer;
+          import net.minecraft.util.Mth;
+          import net.minecraft.world.entity.player.Player;
+          import net.minecraft.world.level.block.Blocks;
+          import net.minecraft.world.level.block.state.BlockState;
+          import net.minecraft.world.phys.Vec3;
           import net.neoforged.api.distmarker.Dist;
           import net.neoforged.bus.api.SubscribeEvent;
           import net.neoforged.fml.common.EventBusSubscriber;
           import net.neoforged.neoforge.client.event.ClientTickEvent;
+          import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
+          import net.neoforged.neoforge.client.event.RenderPlayerEvent;
 
           import java.util.UUID;
 
@@ -547,71 +473,179 @@ jobs:
                   if (mc.getSingleplayerServer() == null) return;
 
                   while (KeyBindings.DEVOUR.consumeClick()) {
-                      runOnServer(mc, server -> {
-                          ServerPlayer sp = server.getPlayerList().getPlayer(mc.player.getUUID());
-                          if (sp != null) DevourManager.castDevour(sp);
+                      UUID uuid = mc.player.getUUID();
+                      var server = mc.getSingleplayerServer();
+                      server.execute(() -> {
+                          ServerPlayer sp = server.getPlayerList().getPlayer(uuid);
+                          if (sp != null) ChestDevourManager.castChestDevour(sp);
                       });
                   }
               }
 
-              private static void runOnServer(Minecraft mc, java.util.function.Consumer<net.minecraft.server.MinecraftServer> action) {
-                  var server = mc.getSingleplayerServer();
-                  if (server == null || mc.player == null) return;
-                  UUID uuid = mc.player.getUUID();
-                  server.execute(() -> {
-                      if (server.getPlayerList().getPlayer(uuid) != null) {
-                          action.accept(server);
-                      }
-                  });
-              }
-          }
-          EOF
+              @SubscribeEvent
+              public static void onRenderPlayerPost(RenderPlayerEvent.Post event) {
+                  var player = event.getEntity();
+                  var visual = ChestDevourState.current;
+                  if (visual == null || !player.getUUID().equals(visual.playerId)) return;
+                  float open = visual.chestOpen;
+                  if (open <= 0.01F) return;
 
-          cat > src/main/java/com/example/puredevour/DevourNetwork.java << 'EOF'
-          package com.example.puredevour;
+                  PoseStack pose = event.getPoseStack();
+                  var buffer = Minecraft.getInstance().renderBuffers().bufferSource();
+                  int light = LightTexture.FULL_BRIGHT;
 
-          import net.minecraft.network.RegistryFriendlyByteBuf;
-          import net.minecraft.network.codec.ByteBufCodecs;
-          import net.minecraft.network.codec.StreamCodec;
-          import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
-          import net.minecraft.resources.ResourceLocation;
-          import net.neoforged.bus.api.SubscribeEvent;
-          import net.neoforged.fml.common.EventBusSubscriber;
-          import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
-          import net.neoforged.neoforge.network.handling.IPayloadContext;
-          import net.neoforged.neoforge.network.registration.PayloadRegistrar;
+                  pose.pushPose();
+                  pose.mulPose(Axis.YP.rotationDegrees(-player.getYRot()));
+                  pose.translate(0.0D, 1.15D, 0.14D);
 
-          @EventBusSubscriber(modid = PureDevourMod.MODID, bus = EventBusSubscriber.Bus.MOD)
-          public class DevourNetwork {
+                  BlockState fleshState = Blocks.CRIMSON_HYPHAE.defaultBlockState();
+                  BlockState innerFlesh = Blocks.NETHER_WART_BLOCK.defaultBlockState();
+                  BlockState coreState = Blocks.MAGMA_BLOCK.defaultBlockState();
+                  BlockState toothState = Blocks.QUARTZ_BLOCK.defaultBlockState();
 
-              // 服务器发给客户端：在某点生成一个多大半径的黑洞（纯特效，没有实体）
-              public record BlackHoleFx(double x, double y, double z, float radius) implements CustomPacketPayload {
-                  public static final CustomPacketPayload.Type<BlackHoleFx> TYPE =
-                      new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(PureDevourMod.MODID, "black_hole_fx"));
+                  pose.pushPose();
+                  pose.scale(0.26F * open, 0.36F * open, 0.07F);
+                  pose.translate(-0.5D, -0.5D, -0.5D);
+                  Minecraft.getInstance().getBlockRenderer().renderSingleBlock(fleshState, pose, buffer, light, OverlayTexture.NO_OVERLAY);
+                  pose.popPose();
 
-                  public static final StreamCodec<RegistryFriendlyByteBuf, BlackHoleFx> STREAM_CODEC = StreamCodec.composite(
-                      ByteBufCodecs.DOUBLE, BlackHoleFx::x,
-                      ByteBufCodecs.DOUBLE, BlackHoleFx::y,
-                      ByteBufCodecs.DOUBLE, BlackHoleFx::z,
-                      ByteBufCodecs.FLOAT, BlackHoleFx::radius,
-                      BlackHoleFx::new
-                  );
+                  pose.pushPose();
+                  pose.translate(0.0D, 0.0D, 0.02D);
+                  pose.scale(0.20F * open, 0.28F * open, 0.08F);
+                  pose.translate(-0.5D, -0.5D, -0.5D);
+                  Minecraft.getInstance().getBlockRenderer().renderSingleBlock(innerFlesh, pose, buffer, light, OverlayTexture.NO_OVERLAY);
+                  pose.popPose();
 
-                  @Override
-                  public CustomPacketPayload.Type<? extends CustomPacketPayload> type() {
-                      return TYPE;
+                  pose.pushPose();
+                  pose.translate(0.0D, 0.0D, 0.035D);
+                  pose.scale(0.10F * open, 0.16F * open, 0.09F);
+                  pose.translate(-0.5D, -0.5D, -0.5D);
+                  Minecraft.getInstance().getBlockRenderer().renderSingleBlock(coreState, pose, buffer, light, OverlayTexture.NO_OVERLAY);
+                  pose.popPose();
+
+                  float toothScale = Math.max(0.01F, open);
+                  for (int i = -2; i <= 2; i++) {
+                      float tx = i * 0.055F * toothScale;
+                      float topY = 0.13F * toothScale;
+                      float botY = -0.13F * toothScale;
+                      float toothW = 0.04F * toothScale;
+                      float toothH = 0.11F * toothScale;
+
+                      pose.pushPose();
+                      pose.translate(tx, topY, 0.07D);
+                      pose.mulPose(Axis.XP.rotationDegrees(180.0F));
+                      pose.scale(toothW, toothH, toothW);
+                      pose.translate(-0.5D, -0.5D, -0.5D);
+                      Minecraft.getInstance().getBlockRenderer().renderSingleBlock(toothState, pose, buffer, light, OverlayTexture.NO_OVERLAY);
+                      pose.popPose();
+
+                      pose.pushPose();
+                      pose.translate(tx, botY, 0.07D);
+                      pose.scale(toothW, toothH, toothW);
+                      pose.translate(-0.5D, -0.5D, -0.5D);
+                      Minecraft.getInstance().getBlockRenderer().renderSingleBlock(toothState, pose, buffer, light, OverlayTexture.NO_OVERLAY);
+                      pose.popPose();
                   }
+
+                  pose.popPose();
+                  buffer.endBatch();
               }
 
               @SubscribeEvent
-              public static void register(RegisterPayloadHandlersEvent event) {
-                  PayloadRegistrar registrar = event.registrar("1");
-                  registrar.playToClient(BlackHoleFx.TYPE, BlackHoleFx.STREAM_CODEC, DevourNetwork::handle);
-              }
+              public static void onRenderLevelStage(RenderLevelStageEvent event) {
+                  if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS) return;
 
-              private static void handle(BlackHoleFx payload, IPayloadContext context) {
-                  context.enqueueWork(() ->
-                      com.example.puredevour.client.ClientBlackHoles.add(payload.x(), payload.y(), payload.z(), payload.radius()));
+                  Minecraft mc = Minecraft.getInstance();
+                  if (mc.player == null || mc.level == null) return;
+
+                  var visual = ChestDevourState.current;
+                  if (visual == null || visual.tentacleExtend <= 0.01F || visual.targets.isEmpty()) return;
+
+                  Player player = mc.level.getPlayerByUUID(visual.playerId);
+                  if (player == null) return;
+
+                  Camera camera = event.getCamera();
+                  Vec3 camPos = camera.getPosition();
+                  PoseStack pose = event.getPoseStack();
+                  MultiBufferSource buffer = mc.renderBuffers().bufferSource();
+                  int light = LightTexture.FULL_BRIGHT;
+
+                  Vec3 look = player.getLookAngle();
+                  Vec3 horizontal = new Vec3(look.x, 0.0D, look.z);
+                  if (horizontal.lengthSqr() < 1.0E-4D) {
+                      horizontal = new Vec3(0.0D, 0.0D, 1.0D);
+                  } else {
+                      horizontal = horizontal.normalize();
+                  }
+                  Vec3 chestStart = player.position().add(0.0D, 1.15D, 0.0D).add(horizontal.scale(0.22D));
+
+                  BlockState tentacleA = Blocks.NETHER_WART_BLOCK.defaultBlockState();
+                  BlockState tentacleB = Blocks.CRIMSON_HYPHAE.defaultBlockState();
+                  BlockState tentacleTip = Blocks.REDSTONE_BLOCK.defaultBlockState();
+                  BlockState sucker = Blocks.BONE_BLOCK.defaultBlockState();
+
+                  float time = (System.currentTimeMillis() % 100000L) / 1000.0F;
+
+                  for (int idx = 0; idx < visual.targets.size(); idx++) {
+                      var tv = visual.targets.get(idx);
+                      Vec3 targetPos = tv.currentPos.add(0.0D, tv.height * 0.5D, 0.0D);
+                      Vec3 endPos = chestStart.lerp(targetPos, visual.tentacleExtend);
+
+                      double dist = chestStart.distanceTo(endPos);
+                      if (dist < 0.15D) continue;
+
+                      Vec3 dir = endPos.subtract(chestStart).normalize();
+                      Vec3 up = Math.abs(dir.y) > 0.95D ? new Vec3(1.0D, 0.0D, 0.0D) : new Vec3(0.0D, 1.0D, 0.0D);
+                      Vec3 side = dir.cross(up).normalize();
+                      Vec3 perp = side.cross(dir).normalize();
+
+                      int segments = Mth.clamp((int)(dist * 2.4D), 6, 18);
+                      double phase = idx * 1.37D;
+
+                      for (int i = 0; i < segments; i++) {
+                          double u = (i + 0.5D) / segments;
+                          Vec3 base = chestStart.lerp(endPos, u);
+                          double waveAmp = 0.22D * Math.sin(u * Math.PI);
+                          double wave1 = Math.sin(u * Math.PI * 3.0D + time * 6.0D + phase) * waveAmp;
+                          double wave2 = Math.cos(u * Math.PI * 2.5D - time * 4.0D + phase) * waveAmp * 0.6D;
+                          Vec3 pos = base.add(side.scale(wave1)).add(perp.scale(wave2));
+
+                          float thickness = (float) Mth.lerp(u, 0.24D, 0.09D);
+                          float length = (float) Math.max(0.22D, dist / segments * 1.15D);
+
+                          pose.pushPose();
+                          pose.translate(pos.x - camPos.x, pos.y - camPos.y, pos.z - camPos.z);
+
+                          float yaw = (float) Math.toDegrees(Math.atan2(-dir.x, dir.z));
+                          float pitch = (float) Math.toDegrees(-Math.asin(dir.y));
+                          pose.mulPose(Axis.YP.rotationDegrees(yaw));
+                          pose.mulPose(Axis.XP.rotationDegrees(pitch));
+
+                          pose.scale(thickness, thickness, length);
+                          pose.translate(-0.5D, -0.5D, -0.5D);
+
+                          BlockState state = (i % 3 == 1) ? tentacleB : tentacleA;
+                          if (i == segments - 1) state = tentacleTip;
+
+                          mc.getBlockRenderer().renderSingleBlock(state, pose, buffer, light, OverlayTexture.NO_OVERLAY);
+                          pose.popPose();
+
+                          if (i % 4 == 2 && i < segments - 1) {
+                              pose.pushPose();
+                              pose.translate(pos.x - camPos.x, pos.y - camPos.y, pos.z - camPos.z);
+                              pose.mulPose(Axis.YP.rotationDegrees(yaw));
+                              pose.mulPose(Axis.XP.rotationDegrees(pitch));
+                              pose.translate(0.0D, thickness * 0.45D, 0.0D);
+                              float s = thickness * 0.45F;
+                              pose.scale(s, s, s);
+                              pose.translate(-0.5D, -0.5D, -0.5D);
+                              mc.getBlockRenderer().renderSingleBlock(sucker, pose, buffer, light, OverlayTexture.NO_OVERLAY);
+                              pose.popPose();
+                          }
+                      }
+                  }
+
+                  buffer.endBatch();
               }
           }
           EOF
@@ -623,14 +657,14 @@ jobs:
 
           [[mods]]
           modId="puredevour"
-          version="1.1.2"
+          version="1.0.0"
           displayName="Pure Devour"
-          description='''8格准星选中生物后，在其中心生成纯客户端渲染的黑洞并放大到完全包裹，随后吞噬并回复3个鸡腿（饱食度满时转为等量饱和度）；Boss免疫，技能期间目标无法移动与攻击。'''
+          description='''胸口裂开伸出触手，扇形抓取并吞噬最多10个生物。每个恢复1个鸡腿，溢出转饱和度再转生命。'''
 
           [[dependencies.puredevour]]
           modId="neoforge"
           type="required"
-          versionRange="[21.1.2,)"
+          versionRange="[21.1.0,)"
           ordering="NONE"
           side="BOTH"
 
@@ -653,14 +687,14 @@ jobs:
 
           cat > src/main/resources/assets/puredevour/lang/zh_cn.json << 'EOF'
           {
-            "key.puredevour.devour": "吞噬技能（尖牙）",
+            "key.puredevour.devour": "胸口触手吞噬（前方10格）",
             "key.categories.puredevour": "纯吞噬模组"
           }
           EOF
 
           cat > src/main/resources/assets/puredevour/lang/en_us.json << 'EOF'
           {
-            "key.puredevour.devour": "Devour Skill (Fangs)",
+            "key.puredevour.devour": "Chest Tentacle Devour (10 blocks)",
             "key.categories.puredevour": "Pure Devour"
           }
           EOF
@@ -671,4 +705,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: puredevour-jar
-          path: puredevour/build/libs/*.jar
+          path: puredevour/build/libs/*.jar 
