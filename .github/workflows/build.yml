@@ -32,6 +32,7 @@ jobs:
           set -euo pipefail
           rm -rf eightgates
           mkdir -p eightgates/src/main/java/com/example/eightgates/client
+          mkdir -p eightgates/src/main/java/com/example/eightgates/network
           mkdir -p eightgates/src/main/resources/META-INF
           mkdir -p eightgates/src/main/resources/assets/eightgates/lang
           mkdir -p eightgates/src/main/resources/assets/eightgates/models/item
@@ -88,7 +89,7 @@ jobs:
           public class EightGatesMod {
               public static final String MODID = "eightgates";
               public static final DeferredRegister.Items ITEMS = DeferredRegister.createItems(MODID);
-              public static final DeferredItem<Item> DUMBBELL = ITEMS.register("dumbbell",
+              public static final DeferredItem<DumbbellItem> DUMBBELL = ITEMS.register("dumbbell",
                   () -> new DumbbellItem(new Item.Properties().stacksTo(1).rarity(Rarity.UNCOMMON)));
 
               public EightGatesMod(IEventBus bus) {
@@ -100,7 +101,7 @@ jobs:
                   @SubscribeEvent
                   public static void onTabs(BuildCreativeModeTabContentsEvent e) {
                       if (e.getTabKey() == CreativeModeTabs.TOOLS_AND_UTILITIES) {
-                          e.accept(DUMBBELL.get());
+                          e.accept(new ItemStack(DUMBBELL.get()));
                       }
                   }
               }
@@ -248,7 +249,8 @@ jobs:
           import net.minecraft.core.*;
           import net.minecraft.core.particles.*;
           import net.minecraft.network.chat.Component;
-          import net.minecraft.resources.ResourceLocation;import net.minecraft.server.MinecraftServer;
+          import net.minecraft.resources.ResourceLocation;
+          import net.minecraft.server.MinecraftServer;
           import net.minecraft.server.level.*;
           import net.minecraft.sounds.*;
           import net.minecraft.world.effect.*;
@@ -280,8 +282,7 @@ jobs:
               private static final String[] NAMES = {"", "开门", "休门", "生门", "伤门", "杜门", "景门", "惊门", "死门"};
               private static final ResourceLocation SPEED_ID = ResourceLocation.fromNamespaceAndPath(EightGatesMod.MODID, "gate_speed");
               private static final ResourceLocation ATTACK_ID = ResourceLocation.fromNamespaceAndPath(EightGatesMod.MODID, "gate_attack");
-              private static final ResourceLocation HASTE_ID = ResourceLocation.fromNamespaceAndPath(EightGatesMod.MODID, "gate_haste");
-              private static final ResourceLocation JUMP_ID = ResourceLocation.fromNamespaceAndPath(EightGatesMod.MODID, "gate_jump");
+              private static final ResourceLocation HASTE_ID = ResourceLocation.fromNamespaceAndPath(EightGatesMod.MODID, "gate_haste");private static final ResourceLocation JUMP_ID = ResourceLocation.fromNamespaceAndPath(EightGatesMod.MODID, "gate_jump");
               private static final ResourceLocation RESIST_ID = ResourceLocation.fromNamespaceAndPath(EightGatesMod.MODID, "gate_resist");
 
               private GateManager() {}
@@ -498,7 +499,8 @@ jobs:
 
               private static void restoreTarget(ServerLevel l, UUID tid) {
                   if (tid == null) return;
-                  Entity raw = l.getEntity(tid);if (!(raw instanceof LivingEntity living)) return;
+                  Entity raw = l.getEntity(tid);
+                  if (!(raw instanceof LivingEntity living)) return;
                   living.setNoGravity(false);
                   if (living instanceof Mob m) m.setNoAi(false);
               }
@@ -534,8 +536,7 @@ jobs:
                       ServerLevel lv = pl.serverLevel();
                       Vec3 at = pl.position();
                       for (LivingEntity e : lv.getEntitiesOfClass(LivingEntity.class, pl.getBoundingBox().inflate(6D))) {
-                          if (e == pl) continue;
-                          e.hurt(pl.damageSources().playerAttack(pl), 150F);
+                          if (e == pl) continue;e.hurt(pl.damageSources().playerAttack(pl), 150F);
                           Vec3 push = safeDir(e.position().subtract(at), pl.getLookAngle()).scale(2D);
                           e.setDeltaMovement(push.x, 0.9D, push.z);
                           e.hurtMarked = true;
@@ -748,7 +749,8 @@ jobs:
                   if (cur <= cut) {
                       t.hurt(p.damageSources().playerAttack(p), Float.MAX_VALUE);
                       if (t.isAlive()) t.setHealth(0F);
-                  } else {t.setHealth(cur - cut);
+                  } else {
+                      t.setHealth(cur - cut);
                       t.hurtTime = 10;
                       t.level().playSound(null, t.getX(), t.getY(), t.getZ(), SoundEvents.PLAYER_ATTACK_CRIT, SoundSource.PLAYERS, 1.5F, 0.6F);
                   }
@@ -759,8 +761,7 @@ jobs:
                       .stream().min(Comparator.comparingDouble(e -> e.distanceToSqr(p))).orElse(null);
               }
 
-              private static Vec3 safeDir(Vec3 raw, Vec3 fb) {
-                  if (raw.lengthSqr() < 1e-4D) return fb.lengthSqr() < 1e-4D ? new Vec3(0, 0, 1) : fb.normalize();
+              private static Vec3 safeDir(Vec3 raw, Vec3 fb) {if (raw.lengthSqr() < 1e-4D) return fb.lengthSqr() < 1e-4D ? new Vec3(0, 0, 1) : fb.normalize();
                   return raw.normalize();
               }
 
@@ -953,6 +954,55 @@ jobs:
           }
           EOF
 
+          cat > src/main/java/com/example/eightgates/network/EightGatesNetwork.java << 'EOF'
+          package com.example.eightgates.network;
+
+          import com.example.eightgates.EightGatesMod;
+          import com.example.eightgates.GateManager;
+          import net.minecraft.network.RegistryFriendlyByteBuf;
+          import net.minecraft.network.codec.StreamCodec;
+          import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+          import net.minecraft.resources.ResourceLocation;
+          import net.minecraft.server.level.ServerPlayer;
+          import net.neoforged.bus.api.SubscribeEvent;
+          import net.neoforged.fml.common.EventBusSubscriber;
+          import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
+          import net.neoforged.neoforge.network.registration.PayloadRegistrar;
+
+          @EventBusSubscriber(modid = EightGatesMod.MODID, bus = EventBusSubscriber.Bus.MOD)
+          public class EightGatesNetwork {
+              public record ToggleGatePayload() implements CustomPacketPayload {
+                  public static final Type<ToggleGatePayload> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(EightGatesMod.MODID, "toggle_gate"));
+                  public static final StreamCodec<RegistryFriendlyByteBuf, ToggleGatePayload> STREAM_CODEC = StreamCodec.unit(new ToggleGatePayload());
+                  @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+              }
+              public record FinisherPayload() implements CustomPacketPayload {
+                  public static final Type<FinisherPayload> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(EightGatesMod.MODID, "finisher"));
+                  public static final StreamCodec<RegistryFriendlyByteBuf, FinisherPayload> STREAM_CODEC = StreamCodec.unit(new FinisherPayload());
+                  @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+              }
+              public record CloseGatePayload() implements CustomPacketPayload {
+                  public static final Type<CloseGatePayload> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(EightGatesMod.MODID, "close_gate"));
+                  public static final StreamCodec<RegistryFriendlyByteBuf, CloseGatePayload> STREAM_CODEC = StreamCodec.unit(new CloseGatePayload());
+                  @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+              }
+
+              @SubscribeEvent
+              public static void register(RegisterPayloadHandlersEvent event) {
+                  PayloadRegistrar r = event.registrar("1");
+                  r.playToServer(ToggleGatePayload.TYPE, ToggleGatePayload.STREAM_CODEC, (p, c) -> c.enqueueWork(() -> {
+                      if (c.player() instanceof ServerPlayer sp) GateManager.toggleGate(sp);
+                  }));
+                  r.playToServer(FinisherPayload.TYPE, FinisherPayload.STREAM_CODEC, (p, c) -> c.enqueueWork(() -> {
+                      if (c.player() instanceof ServerPlayer sp) GateManager.castFinisher(sp);
+                  }));
+                  r.playToServer(CloseGatePayload.TYPE, CloseGatePayload.STREAM_CODEC, (p, c) -> c.enqueueWork(() -> {
+                      if (c.player() instanceof ServerPlayer sp) GateManager.closeCurrentGates(sp);
+                  }));
+              }
+          }
+          EOF
+
           cat > src/main/java/com/example/eightgates/client/KeyBindings.java << 'EOF'
           package com.example.eightgates.client;
 
@@ -984,228 +1034,29 @@ jobs:
           cat > src/main/java/com/example/eightgates/client/ClientEvents.java << 'EOF'
           package com.example.eightgates.client;
 
-          import com.example.eightgates.*;
-          import com.mojang.blaze3d.vertex.PoseStack;
-          import com.mojang.math.Axis;
+          import com.example.eightgates.EightGatesMod;
+          import com.example.eightgates.network.EightGatesNetwork;
           import net.minecraft.client.Minecraft;
-          import net.minecraft.client.model.HumanoidModel;
-          import net.minecraft.core.particles.*;
-          import net.minecraft.server.level.ServerPlayer;
-          import net.minecraft.util.Mth;
-          import net.minecraft.world.InteractionHand;
           import net.neoforged.api.distmarker.Dist;
           import net.neoforged.bus.api.SubscribeEvent;
           import net.neoforged.fml.common.EventBusSubscriber;
-          import net.neoforged.neoforge.client.event.*;
-          import org.joml.Vector3f;
-          import java.util.*;@EventBusSubscriber(modid = EightGatesMod.MODID, value = Dist.CLIENT)
-          public final class ClientEvents {
-              private static final Map<UUID, float[]> SAVED = new HashMap<>();
-              private ClientEvents() {}
+          import net.neoforged.neoforge.client.event.ClientTickEvent;
+          import net.neoforged.neoforge.network.PacketDistributor;
 
+          @EventBusSubscriber(modid = EightGatesMod.MODID, value = Dist.CLIENT)
+          public class ClientEvents {
               @SubscribeEvent
-              public static void onTick(ClientTickEvent.Post e) {
+              public static void onClientTick(ClientTickEvent.Post event) {
                   Minecraft mc = Minecraft.getInstance();
                   if (mc.player == null || mc.screen != null) return;
-                  var server = mc.getSingleplayerServer();
-                  if (server == null) return;
-                  while (KeyBindings.TOGGLE.consumeClick()) send(server, mc.player.getUUID(), GateManager::toggleGate);
-                  while (KeyBindings.FINISHER.consumeClick()) send(server, mc.player.getUUID(), GateManager::castFinisher);
-                  while (KeyBindings.CLOSE.consumeClick()) send(server, mc.player.getUUID(), GateManager::closeCurrentGates);
-                  if (mc.level != null && mc.player.tickCount % 2 == 0) {
-                      FinisherAnimState.AnimData anim = FinisherAnimState.get(mc.player.getUUID());
-                      if (anim != null) {
-                          double x = mc.player.getX() + (Math.random() - 0.5D) * 0.9D;
-                          double y = mc.player.getY() + 0.3D + Math.random() * 1.4D;
-                          double z = mc.player.getZ() + (Math.random() - 0.5D) * 0.9D;
-                          mc.level.addParticle(auraFor(anim), x, y, z, 0, 0.06D, 0);
-                          if (anim.type == FinisherAnimState.TYPE_NIGHT_GUY) mc.level.addParticle(ParticleTypes.DRAGON_BREATH, x, y, z, 0, 0.04D, 0);
-                      }
+                  while (KeyBindings.TOGGLE.consumeClick()) {
+                      PacketDistributor.sendToServer(new EightGatesNetwork.ToggleGatePayload());
                   }
-              }
-
-              private static void send(net.minecraft.server.MinecraftServer server, UUID id, java.util.function.Consumer<ServerPlayer> act) {
-                  server.execute(() -> {
-                      ServerPlayer sp = server.getPlayerList().getPlayer(id);
-                      if (sp != null) act.accept(sp);
-                  });
-              }
-
-              private static ParticleOptions auraFor(FinisherAnimState.AnimData a) {
-                  return switch (a.type) {
-                      case FinisherAnimState.TYPE_NIGHT_GUY -> new DustParticleOptions(new Vector3f(1F, 0.08F, 0.08F), 2.2F);
-                      case FinisherAnimState.TYPE_INNER_LOTUS -> new DustParticleOptions(new Vector3f(0.25F, 1F, 0.3F), 1.8F);
-                      case FinisherAnimState.TYPE_MORNING_PEACOCK -> new DustParticleOptions(new Vector3f(1F, 0.55F, 0.1F), 1.7F);
-                      case FinisherAnimState.TYPE_DAYTIME_TIGER -> new DustParticleOptions(new Vector3f(0.85F, 0.95F, 1F), 1.9F);
-                      case FinisherAnimState.TYPE_EVENING_ELEPHANT -> new DustParticleOptions(new Vector3f(0.7F, 0.9F, 1F), 1.9F);
-                      default -> new DustParticleOptions(new Vector3f(0.4F, 1F, 0.4F), 1.5F);
-                  };
-              }
-
-              @SubscribeEvent
-              public static void onRenderPre(RenderPlayerEvent.Pre e) {
-                  UUID id = e.getEntity().getUUID();
-                  FinisherAnimState.AnimData a = FinisherAnimState.get(id);
-                  if (a == null || SAVED.containsKey(id)) return;
-                  if (e.getRenderer().getModel() instanceof HumanoidModel<?> m) {
-                      SAVED.put(id, readPose(m));
-                      applyPose(m, SAVED.get(id), a);
+                  while (KeyBindings.FINISHER.consumeClick()) {
+                      PacketDistributor.sendToServer(new EightGatesNetwork.FinisherPayload());
                   }
-              }
-
-              @SubscribeEvent
-              public static void onRenderPost(RenderPlayerEvent.Post e) {
-                  float[] v = SAVED.remove(e.getEntity().getUUID());
-                  if (v != null && e.getRenderer().getModel() instanceof HumanoidModel<?> m) writePose(m, v);
-              }
-
-              private static float[] readPose(HumanoidModel<?> m) {
-                  return new float[]{
-                      m.rightArm.xRot, m.rightArm.yRot, m.rightArm.zRot,
-                      m.leftArm.xRot, m.leftArm.yRot, m.leftArm.zRot,
-                      m.rightLeg.xRot, m.rightLeg.yRot, m.rightLeg.zRot,
-                      m.leftLeg.xRot, m.leftLeg.yRot, m.leftLeg.zRot,
-                      m.body.xRot, m.body.yRot, m.body.zRot,
-                      m.head.xRot, m.head.yRot, m.head.zRot
-                  };
-              }
-
-              private static void writePose(HumanoidModel<?> m, float[] v) {
-                  m.rightArm.xRot = v[0]; m.rightArm.yRot = v[1]; m.rightArm.zRot = v[2];
-                  m.leftArm.xRot = v[3]; m.leftArm.yRot = v[4]; m.leftArm.zRot = v[5];
-                  m.rightLeg.xRot = v[6]; m.rightLeg.yRot = v[7]; m.rightLeg.zRot = v[8];
-                  m.leftLeg.xRot = v[9]; m.leftLeg.yRot = v[10]; m.leftLeg.zRot = v[11];
-                  m.body.xRot = v[12]; m.body.yRot = v[13]; m.body.zRot = v[14];
-                  m.head.xRot = v[15]; m.head.yRot = v[16]; m.head.zRot = v[17];
-              }
-
-              private static final class Pose {
-                  float rArmX, rArmY, rArmZ, lArmX, lArmY, lArmZ, rLegX, lLegX, bodyX, bodyY, headX, blend = 0.3F;
-              }
-
-              private static float ease(float v) {
-                  float c = Mth.clamp(v, 0F, 1F);
-                  return 1F - (1F - c) * (1F - c);
-              }
-
-              private static void applyPose(HumanoidModel<?> m, float[] b, FinisherAnimState.AnimData a) {
-                  long el = System.currentTimeMillis() - a.startTime;
-                  float p = Mth.clamp(el / (float) a.durationMs, 0F, 1F);
-                  Pose s = build(a, el, p);
-                  m.rightArm.xRot = b[0] * s.blend + s.rArmX; m.rightArm.yRot = b[1] * s.blend + s.rArmY; m.rightArm.zRot = b[2] * s.blend + s.rArmZ;
-                  m.leftArm.xRot = b[3] * s.blend + s.lArmX; m.leftArm.yRot = b[4] * s.blend + s.lArmY; m.leftArm.zRot = b[5] * s.blend + s.lArmZ;
-                  m.rightLeg.xRot = b[6] * s.blend + s.rLegX; m.rightLeg.yRot = b[7] * s.blend; m.rightLeg.zRot = b[8] * s.blend;
-                  m.leftLeg.xRot = b[9] * s.blend + s.lLegX; m.leftLeg.yRot = b[10] * s.blend; m.leftLeg.zRot = b[11] * s.blend;
-                  m.body.xRot = b[12] * s.blend + s.bodyX; m.body.yRot = b[13] * s.blend + s.bodyY; m.body.zRot = b[14] * s.blend;
-                  m.head.xRot = b[15] * s.blend + s.headX; m.head.yRot = b[16] * s.blend; m.head.zRot = b[17] * s.blend;
-              }
-
-              private static Pose build(FinisherAnimState.AnimData a, long el, float p) {
-                  Pose s = new Pose();
-                  switch (a.type) {
-                      case FinisherAnimState.TYPE_INITIAL_LOTUS -> {
-                          s.blend = 0.25F;
-                          if (p < 0.22F) {
-                              float c = ease(p / 0.22F);
-                              s.rArmX = Mth.lerp(c, 0F, -2.1F); s.lArmX = Mth.lerp(c, 0F, -2.1F);
-                              s.rArmY = -0.25F * c; s.lArmY = 0.25F * c; s.bodyX = -0.15F * c; s.headX = -0.2F * c;
-                          } else if (p < 0.78F) {
-                              float sp = (p - 0.22F) / 0.56F, wb = Mth.sin(sp * 26F) * 0.22F;
-                              s.rArmX = -2.3F; s.lArmX = -2.3F; s.rArmY = -0.3F + wb; s.lArmY = 0.3F - wb;
-                              s.bodyY = Mth.sin(sp * 26F) * 0.7F; s.bodyX = 0.2F; s.rLegX = -0.35F; s.lLegX = 0.25F;
-                          } else {
-                              float sl = ease((p - 0.78F) / 0.22F);
-                              s.rArmX = Mth.lerp(sl, -2.3F, 0.9F); s.lArmX = Mth.lerp(sl, -2.3F, 0.9F);
-                              s.rArmY = Mth.lerp(sl, -0.3F, 0.15F); s.lArmY = Mth.lerp(sl, 0.3F, -0.15F);
-                              s.bodyX = Mth.lerp(sl, 0.2F, 0.75F); s.rLegX = Mth.lerp(sl, -0.35F, 0.5F);
-                              s.lLegX = Mth.lerp(sl, 0.25F, -0.45F); s.headX = 0.35F * sl;
-                          }
-                      }
-                      case FinisherAnimState.TYPE_MORNING_PEACOCK -> {
-                          s.blend = 0.35F; float cy = el * 0.03F, pu = Mth.sin(cy), re = 0.5F - 0.5F * Mth.cos(cy);
-                          s.rArmX = -1.5F + pu * 0.85F; s.lArmX = -1.5F - pu * 0.85F;
-                          s.rArmY = -0.1F + re * 0.12F; s.lArmY = 0.1F - re * 0.12F;
-                          s.rArmZ = 0.12F; s.lArmZ = -0.12F; s.bodyY = pu * 0.24F; s.bodyX = 0.12F; s.headX = -0.1F;
-                      }
-                      case FinisherAnimState.TYPE_DAYTIME_TIGER -> {
-                          s.blend = 0.3F;
-                          if (p < 0.5F) {
-                              float c = ease(p / 0.5F);
-                              s.rArmX = Mth.lerp(c, 0F, 0.6F); s.lArmX = Mth.lerp(c, 0F, 0.55F);
-                              s.rArmY = Mth.lerp(c, 0F, -0.75F); s.lArmY = Mth.lerp(c, 0F, 0.3F);
-                              s.rArmZ = -0.3F * c; s.bodyY = Mth.lerp(c, 0F, -0.45F); s.bodyX = -0.12F * c; s.headX = -0.15F * c;
-                          } else {
-                              float th = ease((p - 0.5F) / 0.5F), tr = Mth.sin(el * 0.09F) * 0.03F * (1F - th);
-                              s.rArmX = Mth.lerp(th, 0.6F, -1.62F) + tr; s.lArmX = Mth.lerp(th, 0.55F, -1.5F) - tr;
-                              s.rArmY = Mth.lerp(th, -0.75F, -0.1F); s.lArmY = Mth.lerp(th, 0.3F, 0.1F);
-                              s.rArmZ = Mth.lerp(th, -0.3F, 0.1F); s.lArmZ = -0.1F; s.bodyY = Mth.lerp(th, -0.45F, 0F);
-                              s.bodyX = Mth.lerp(th, -0.12F, 0.32F); s.headX = Mth.lerp(th, -0.15F, -0.2F); s.rLegX = 0.2F * th;
-                          }
-                      }
-                      case FinisherAnimState.TYPE_EVENING_ELEPHANT -> {
-                          s.blend = 0.3F; long cl = 500L; int ci = (int)(el / cl); float ph = (el % cl) / (float)cl; boolean rh = ci % 2 == 0;
-                          if (ph < 0.34F) {
-                              float c = ease(ph / 0.34F);
-                              if (rh) { s.rArmX = Mth.lerp(c, 0F, 0.7F); s.rArmY = -0.7F * c; s.rArmZ = -0.25F * c; s.bodyY = -0.4F * c; }
-                              else { s.lArmX = Mth.lerp(c, 0F, 0.7F); s.lArmY = 0.7F * c; s.lArmZ = 0.25F * c; s.bodyY = 0.4F * c; }
-                              s.bodyX = -0.1F * c; s.headX = -0.12F * c;
-                          } else {
-                              float pu = ease((ph - 0.34F) / 0.66F);
-                              if (rh) { s.rArmX = Mth.lerp(pu, 0.7F, -1.7F); s.rArmY = Mth.lerp(pu, -0.7F, 0.05F); s.bodyY = Mth.lerp(pu, -0.4F, 0.2F); s.lArmX = -0.6F; s.lArmY = 0.5F; }
-                              else { s.lArmX = Mth.lerp(pu, 0.7F, -1.7F); s.lArmY = Mth.lerp(pu, 0.7F, -0.05F); s.bodyY = Mth.lerp(pu, 0.4F, -0.2F); s.rArmX = -0.6F; s.rArmY = -0.5F; }
-                              s.bodyX = 0.2F * pu; s.headX = -0.18F * pu; s.rLegX = 0.25F * pu; s.lLegX = -0.2F * pu;
-                          }
-                      }
-                      case FinisherAnimState.TYPE_NIGHT_GUY -> {
-                          s.blend = 0.15F;
-                          if (p < 0.18F) {
-                              float c = ease(p / 0.18F);
-                              s.bodyX = 0.5F * c; s.rLegX = 0.45F * c; s.lLegX = -0.35F * c;
-                              s.rArmX = 0.55F * c; s.lArmX = 0.55F * c; s.headX = -0.25F * c;
-                          } else {
-                              float da = ease((p - 0.18F) / 0.82F), sh = Mth.sin(el * 0.12F) * 0.02F;
-                              s.bodyX = Mth.lerp(da, 0.5F, 1.35F) + sh; s.rLegX = Mth.lerp(da, 0.45F, -1.6F);
-                              s.lLegX = Mth.lerp(da, -0.35F, 0.5F); s.rArmX = Mth.lerp(da, 0.55F, 1F);
-                              s.lArmX = Mth.lerp(da, 0.55F, 1F); s.rArmY = 0.3F; s.lArmY = -0.3F; s.headX = -0.8F;
-                          }
-                      }
-                      case FinisherAnimState.TYPE_INNER_LOTUS -> {
-                          s.blend = 0.2F; float sp = el * 0.028F;
-                          s.rArmX = -1.6F + Mth.cos(sp * 2F) * 0.4F; s.lArmX = -1.6F - Mth.cos(sp * 2F) * 0.4F;
-                          s.rArmY = Mth.sin(sp * 2F) * 0.5F; s.lArmY = -Mth.sin(sp * 2F) * 0.5F;
-                          s.rArmZ = 0.2F; s.lArmZ = -0.2F; s.bodyY = Mth.sin(sp) * 1.1F;
-                          s.bodyX = 0.22F * Mth.sin(p * Mth.PI); s.rLegX = -0.3F + Mth.sin(sp) * 0.25F; s.lLegX = 0.3F - Mth.sin(sp) * 0.25F;
-                      }
-                      case FinisherAnimState.TYPE_GATE_OPEN -> {
-                          s.blend = 0.4F; float c = ease(Mth.clamp(p / 0.55F, 0F, 1F)), tr = Mth.sin(el * 0.11F) * 0.035F * c;
-                          s.rArmX = -0.55F * c; s.lArmX = -0.55F * c; s.rArmY = -0.45F * c; s.lArmY = 0.45F * c;
-                          s.rArmZ = (0.35F + tr) * c; s.lArmZ = (-0.35F - tr) * c; s.bodyX = -0.18F * c; s.headX = -0.3F * c; s.rLegX = 0.2F * c; s.lLegX = -0.2F * c;
-                      }
-                      default -> {}
-                  }
-                  return s;
-              }
-
-              @SubscribeEvent
-              public static void onRenderHand(RenderHandEvent e) {
-                  Minecraft mc = Minecraft.getInstance();
-                  if (mc.player == null) return;
-                  FinisherAnimState.AnimData a = FinisherAnimState.get(mc.player.getUUID());
-                  if (a == null) return;
-                  long el = System.currentTimeMillis() - a.startTime;
-                  float p = Mth.clamp(el / (float) a.durationMs, 0F, 1F);
-                  boolean rh = e.getHand() == InteractionHand.MAIN_HAND;
-                  float dir = rh ? 1F : -1F;
-                  PoseStack ps = e.getPoseStack();
-                  switch (a.type) {
-                      case FinisherAnimState.TYPE_INITIAL_LOTUS -> { ps.translate(0, 0.18D, -0.3D); ps.mulPose(Axis.XP.rotationDegrees(-65F)); ps.mulPose(Axis.ZP.rotationDegrees(dir * 12F * Mth.sin(p * 20F))); }
-                      case FinisherAnimState.TYPE_INNER_LOTUS -> { ps.translate(0, 0.12D, -0.22D); ps.mulPose(Axis.XP.rotationDegrees(-58F + dir * 10F * Mth.sin(el * 0.03F))); ps.mulPose(Axis.ZP.rotationDegrees(dir * 22F * Mth.sin(el * 0.028F))); }
-                      case FinisherAnimState.TYPE_MORNING_PEACOCK -> { float pu = Mth.sin(el * 0.03F + (rh ? 0F : Mth.PI)); ps.translate(pu * 0.1F, -0.06F - pu * 0.05F, -0.35F * Math.max(0F, pu)); ps.mulPose(Axis.XP.rotationDegrees(-45F - pu * 22F)); }
-                      case FinisherAnimState.TYPE_DAYTIME_TIGER -> { if (p < 0.5F) { ps.translate(dir * 0.08F, -0.05F, 0.14F); ps.mulPose(Axis.YP.rotationDegrees(-dir * 25F * ease(p / 0.5F))); } else { float th = ease((p - 0.5F) / 0.5F); ps.translate(dir * 0.2F * (1F - th), -0.12F, -0.5F * th); ps.mulPose(Axis.XP.rotationDegrees(-75F * th)); ps.mulPose(Axis.YP.rotationDegrees(-dir * 25F * (1F - th))); } }
-                      case FinisherAnimState.TYPE_EVENING_ELEPHANT -> { int ci = (int)(el / 500L); boolean act = (ci % 2 == 0) == rh; float ph = (el % 500L) / 500F; if (act) { if (ph < 0.34F) { ps.translate(dir * 0.15F, -0.05F, 0.1F); ps.mulPose(Axis.YP.rotationDegrees(-dir * 30F * ease(ph / 0.34F))); } else { ps.translate(0, -0.1F, -0.4F); ps.mulPose(Axis.XP.rotationDegrees(-70F)); } } else ps.translate(-dir * 0.06F, -0.02F, 0.04F); }
-                      case FinisherAnimState.TYPE_NIGHT_GUY -> { ps.translate(0, -0.4D, 0.2D); ps.mulPose(Axis.XP.rotationDegrees(-30F)); ps.mulPose(Axis.ZP.rotationDegrees(dir * 15F)); }
-                      case FinisherAnimState.TYPE_GATE_OPEN -> { float c = ease(Mth.clamp(p / 0.55F, 0F, 1F)); ps.translate(dir * 0.1F * c, -0.08F * c, 0.05F * c); ps.mulPose(Axis.ZP.rotationDegrees(dir * 20F * c)); }
-                      default -> {}
+                  while (KeyBindings.CLOSE.consumeClick()) {
+                      PacketDistributor.sendToServer(new EightGatesNetwork.CloseGatePayload());
                   }
               }
           }
@@ -1219,20 +1070,19 @@ jobs:
           [[mods]]
           modId="eightgates"
           version="1.0.0"
-          displayName="Eight Gates / 八门遁甲"
-          description='''八门遁甲完整版。'''
+          displayName="Eight Gates"
+          description='''八门遁甲模组：G 开门/进阶，R 终结技，C 关闭。用哑铃锻炼提升等级。'''
 
           [[dependencies.eightgates]]
           modId="neoforge"
           type="required"
-          versionRange="[21.1.0,)"
+          versionRange="[21.1.2,)"
           ordering="NONE"
           side="BOTH"
 
           [[dependencies.eightgates]]
-          modId="minecraft"
-          type="required"
-          versionRange="[1.21.1,1.21.2)"
+          modId="minecraft"type="required"
+          versionRange="[1.21.1,1.22)"
           ordering="NONE"
           side="BOTH"
           EOF
@@ -1247,9 +1097,10 @@ jobs:
           EOF
 
           cat > src/main/resources/assets/eightgates/lang/zh_cn.json << 'EOF'
-          {"key.eightgates.toggle": "八门遁甲·开下一门",
-            "key.eightgates.finisher": "八门遁甲·终结技",
-            "key.eightgates.close": "八门遁甲·关闭当前门",
+          {
+            "key.eightgates.toggle": "开门/下一门",
+            "key.eightgates.finisher": "八门终结技",
+            "key.eightgates.close": "关闭八门",
             "key.categories.eightgates": "八门遁甲",
             "item.eightgates.dumbbell": "哑铃"
           }
@@ -1257,9 +1108,9 @@ jobs:
 
           cat > src/main/resources/assets/eightgates/lang/en_us.json << 'EOF'
           {
-            "key.eightgates.toggle": "Eight Gates: Open Next Gate",
-            "key.eightgates.finisher": "Eight Gates: Finisher",
-            "key.eightgates.close": "Eight Gates: Close Current Gate",
+            "key.eightgates.toggle": "Open / Next Gate",
+            "key.eightgates.finisher": "Eight Gates Finisher",
+            "key.eightgates.close": "Close Gates",
             "key.categories.eightgates": "Eight Gates",
             "item.eightgates.dumbbell": "Dumbbell"
           }
@@ -1267,24 +1118,16 @@ jobs:
 
           cat > src/main/resources/assets/eightgates/models/item/dumbbell.json << 'EOF'
           {
-            "parent": "minecraft:item/handheld",
+            "parent": "minecraft:item/generated",
             "textures": {
-              "layer0": "minecraft:item/iron_ingot"
+              "layer0": "minecraft:item/blaze_rod"
             }
           }
           EOF
 
-          gradle build --no-daemon --stacktrace --console=plain
-          echo '::group::build/libs'
-          ls -la build/libs
-          echo '::endgroup::'
+          gradle build --no-daemon
 
-      - name: Upload JAR
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
           name: eightgates-jar
-          path: |
-            eightgates/build/libs/*.jar
-            !eightgates/build/libs/*-sources.jar
-          if-no-files-found: error
-          retention-days: 30
+          path: eightgates/build/libs/*.jar
