@@ -1,4 +1,4 @@
-name: Build Pure Devour JAR
+name: Build Eight Gates JAR
 
 on:
   push:
@@ -7,30 +7,24 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Set up Java 21
-        uses: actions/setup-java@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 21
-
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.10.2
 
       - name: Generate Files and Build
         run: |
-          rm -rf puredevour
-          mkdir -p puredevour/src/main/java/com/example/puredevour/client
-          mkdir -p puredevour/src/main/resources/META-INF
-          mkdir -p puredevour/src/main/resources/assets/puredevour/lang
-
-          cd puredevour
+          rm -rf eightgates
+          mkdir -p eightgates/src/main/java/com/example/eightgates/client
+          mkdir -p eightgates/src/main/resources/META-INF
+          mkdir -p eightgates/src/main/resources/assets/eightgates/lang
+          mkdir -p eightgates/src/main/resources/assets/eightgates/models/item
+          cd eightgates
 
           cat > settings.gradle << 'EOF'
           pluginManagement {
@@ -40,7 +34,7 @@ jobs:
                   maven { url = 'https://maven.neoforged.net/releases' }
               }
           }
-          rootProject.name = 'puredevour'
+          rootProject.name = 'eightgates'
           EOF
 
           cat > gradle.properties << 'EOF'
@@ -53,17 +47,11 @@ jobs:
               id 'java-library'
               id 'net.neoforged.moddev' version '2.0.78'
           }
-
           version = '1.0.0'
-          group = 'com.example.puredevour'
-          base { archivesName = 'puredevour' }
-
+          group = 'com.example.eightgates'
+          base { archivesName = 'eightgates' }
           java.toolchain.languageVersion = JavaLanguageVersion.of(21)
-
-          repositories {
-              mavenCentral()
-          }
-
+          repositories { mavenCentral() }
           neoForge {
               version = '21.1.268'
               runs {
@@ -71,192 +59,807 @@ jobs:
                   server { server() }
               }
               mods {
-                  puredevour { sourceSet sourceSets.main }
+                  eightgates { sourceSet sourceSets.main }
               }
           }
           EOF
 
-          cat > src/main/java/com/example/puredevour/PureDevourMod.java << 'EOF'
-          package com.example.puredevour;
+          cat > src/main/java/com/example/eightgates/EightGatesMod.java << 'EOF'
+          package com.example.eightgates;
 
+          import net.minecraft.world.item.CreativeModeTabs;
+          import net.minecraft.world.item.Item;
+          import net.neoforged.bus.api.IEventBus;
+          import net.neoforged.bus.api.SubscribeEvent;
+          import net.neoforged.fml.common.EventBusSubscriber;
           import net.neoforged.fml.common.Mod;
+          import net.neoforged.neoforge.event.BuildCreativeModeTabContentsEvent;
+          import net.neoforged.neoforge.registries.DeferredItem;
+          import net.neoforged.neoforge.registries.DeferredRegister;
 
-          @Mod(PureDevourMod.MODID)
-          public class PureDevourMod {
-              public static final String MODID = "puredevour";
+          @Mod(EightGatesMod.MODID)
+          public class EightGatesMod {
+              public static final String MODID = "eightgates";
+              public static final DeferredRegister.Items ITEMS = DeferredRegister.createItems(MODID);
+              public static final DeferredItem<Item> DUMBBELL = ITEMS.register("dumbbell", () -> new DumbbellItem(new Item.Properties().stacksTo(1)));
+
+              public EightGatesMod(IEventBus modEventBus) {
+                  ITEMS.register(modEventBus);
+              }
+
+              @EventBusSubscriber(modid = MODID)
+              public static class CreativeSetup {
+                  @SubscribeEvent
+                  public static void onBuildTabs(BuildCreativeModeTabContentsEvent event) {
+                      if (event.getTabKey() == CreativeModeTabs.TOOLS_AND_UTILITIES) {
+                          event.accept(DUMBBELL);
+                      }
+                  }
+              }
           }
           EOF
 
-          cat > src/main/java/com/example/puredevour/ChestDevourState.java << 'EOF'
-          package com.example.puredevour;
+          cat > src/main/java/com/example/eightgates/TrainingData.java << 'EOF'
+          package com.example.eightgates;
 
-          import net.minecraft.world.phys.Vec3;
+          import net.minecraft.core.HolderLookup;
+          import net.minecraft.nbt.CompoundTag;
+          import net.minecraft.server.level.ServerLevel;
+          import net.minecraft.server.level.ServerPlayer;
+          import net.minecraft.world.level.saveddata.SavedData;
 
-          import java.util.ArrayList;
-          import java.util.List;
+          import java.util.HashMap;
+          import java.util.Map;
           import java.util.UUID;
 
-          public class ChestDevourState {
-              public static class TargetVisual {
-                  public UUID entityId;
-                  public Vec3 currentPos;
-                  public float height;
-                  public boolean swallowed;
+          public class TrainingData extends SavedData {
+              private final Map<UUID, Double> levels = new HashMap<>();
+              private final Map<UUID, Integer> progress = new HashMap<>();
+
+              public double getLevel(UUID uuid) {
+                  return levels.getOrDefault(uuid, 0.0D);
               }
 
-              public static class SessionVisual {
-                  public UUID playerId;
-                  public float chestOpen;
-                  public float tentacleExtend;
-                  public final List<TargetVisual> targets = new ArrayList<>();
+              public int getProgress(UUID uuid) {
+                  return progress.getOrDefault(uuid, 0);
               }
 
-              public static volatile SessionVisual current = null;
+              public int getUsesNeeded(double level) {
+                  int tier = (int) Math.floor(level);
+                  return Math.max(1, 8 - tier);
+              }
+
+              public void addUse(ServerPlayer player) {
+                  UUID uuid = player.getUUID();
+                  double lvl = getLevel(uuid);
+                  if (lvl >= 80.0D) return;
+
+                  int p = getProgress(uuid) + 1;
+                  int needed = getUsesNeeded(lvl);
+                  if (p >= needed) {
+                      p -= needed;
+                      lvl = Math.min(80.0D, Math.round((lvl + 0.1D) * 10.0D) / 10.0D);
+                      levels.put(uuid, lvl);
+                  }
+                  progress.put(uuid, p);
+                  setDirty();
+              }
+
+              public static TrainingData get(ServerLevel level) {
+                  return level.getDataStorage().computeIfAbsent(
+                      new SavedData.Factory<>(TrainingData::new, TrainingData::load, null),
+                      "eightgates_training"
+                  );
+              }
+
+              public static TrainingData load(CompoundTag tag, HolderLookup.Provider registries) {
+                  TrainingData data = new TrainingData();
+                  CompoundTag lvls = tag.getCompound("levels");
+                  for (String key : lvls.getAllKeys()) {
+                      data.levels.put(UUID.fromString(key), lvls.getDouble(key));
+                  }
+                  CompoundTag progs = tag.getCompound("progress");
+                  for (String key : progs.getAllKeys()) {
+                      data.progress.put(UUID.fromString(key), progs.getInt(key));
+                  }
+                  return data;
+              }
+
+              @Override
+              public CompoundTag save(CompoundTag tag, HolderLookup.Provider registries) {
+                  CompoundTag lvls = new CompoundTag();
+                  levels.forEach((u, v) -> lvls.putDouble(u.toString(), v));
+                  CompoundTag progs = new CompoundTag();
+                  progress.forEach((u, v) -> progs.putInt(u.toString(), v));
+                  tag.put("levels", lvls);
+                  tag.put("progress", progs);
+                  return tag;
+              }
           }
           EOF
 
-          cat > src/main/java/com/example/puredevour/ChestDevourManager.java << 'EOF'
-          package com.example.puredevour;
+          cat > src/main/java/com/example/eightgates/DumbbellItem.java << 'EOF'
+          package com.example.eightgates;
 
+          import net.minecraft.ChatFormatting;
+          import net.minecraft.network.chat.Component;
+          import net.minecraft.server.level.ServerPlayer;
+          import net.minecraft.sounds.SoundEvents;
+          import net.minecraft.sounds.SoundSource;
+          import net.minecraft.world.InteractionHand;
+          import net.minecraft.world.InteractionResultHolder;
+          import net.minecraft.world.entity.player.Player;
+          import net.minecraft.world.item.Item;
+          import net.minecraft.world.item.ItemStack;
+          import net.minecraft.world.level.Level;
+
+          public class DumbbellItem extends Item {
+              public DumbbellItem(Properties properties) {
+                  super(properties);
+              }
+
+              @Override
+              public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {
+                  ItemStack stack = player.getItemInHand(hand);
+                  if (!level.isClientSide && player instanceof ServerPlayer sp) {
+                      TrainingData data = TrainingData.get(sp.serverLevel());
+                      double lvl = data.getLevel(sp.getUUID());
+                      if (lvl >= 80.0D) {
+                          sp.displayClientMessage(Component.literal("锻炼等级已满 80 级").withStyle(ChatFormatting.GOLD), true);
+                      } else {
+                          data.addUse(sp);
+                          double newLvl = data.getLevel(sp.getUUID());
+                          int prog = data.getProgress(sp.getUUID());
+                          int need = data.getUsesNeeded(newLvl);
+                          sp.displayClientMessage(Component.literal(
+                              String.format("锻炼等级: %.1f / 80.0  (进度 %d/%d)", newLvl, prog, need)
+                          ).withStyle(ChatFormatting.GREEN), true);
+                          sp.serverLevel().playSound(null, sp.getX(), sp.getY(), sp.getZ(),
+                              SoundEvents.PLAYER_ATTACK_STRONG, SoundSource.PLAYERS, 0.8F, 0.8F);
+                      }
+                  }
+                  player.swing(hand, true);
+                  return InteractionResultHolder.success(stack);
+              }
+          }
+          EOF
+
+          cat > src/main/java/com/example/eightgates/FinisherAnimState.java << 'EOF'
+          package com.example.eightgates;
+
+          import java.util.Map;
+          import java.util.UUID;
+          import java.util.concurrent.ConcurrentHashMap;
+
+          public class FinisherAnimState {
+              public static class AnimData {
+                  public final int type;
+                  public final long startTime;
+                  public final long durationMs;
+
+                  public AnimData(int type, long startTime, long durationMs) {
+                      this.type = type;
+                      this.startTime = startTime;
+                      this.durationMs = durationMs;
+                  }
+              }
+
+              public static final Map<UUID, AnimData> ACTIVE = new ConcurrentHashMap<>();
+
+              public static void trigger(UUID playerId, int type, long durationMs) {
+                  ACTIVE.put(playerId, new AnimData(type, System.currentTimeMillis(), durationMs));
+              }
+
+              public static void clear(UUID playerId) {
+                  ACTIVE.remove(playerId);
+              }
+
+              public static AnimData get(UUID playerId) {
+                  AnimData data = ACTIVE.get(playerId);
+                  if (data == null) return null;
+                  if (System.currentTimeMillis() - data.startTime >= data.durationMs) {
+                      ACTIVE.remove(playerId);
+                      return null;
+                  }
+                  return data;
+              }
+          }
+          EOF
+
+          cat > src/main/java/com/example/eightgates/GateManager.java << 'EOF'
+          package com.example.eightgates;
+
+          import net.minecraft.core.BlockPos;
+          import net.minecraft.core.particles.DustParticleOptions;
           import net.minecraft.core.particles.ParticleTypes;
+          import net.minecraft.network.chat.Component;
+          import net.minecraft.resources.ResourceLocation;
           import net.minecraft.server.MinecraftServer;
           import net.minecraft.server.level.ServerLevel;
           import net.minecraft.server.level.ServerPlayer;
           import net.minecraft.sounds.SoundEvents;
           import net.minecraft.sounds.SoundSource;
-          import net.minecraft.util.Mth;
+          import net.minecraft.world.effect.MobEffectInstance;
+          import net.minecraft.world.effect.MobEffects;
           import net.minecraft.world.entity.LivingEntity;
           import net.minecraft.world.entity.Mob;
-          import net.minecraft.world.entity.TamableAnimal;
+          import net.minecraft.world.entity.ai.attributes.Attribute;
+          import net.minecraft.world.entity.ai.attributes.AttributeInstance;
+          import net.minecraft.world.entity.ai.attributes.AttributeModifier;
+          import net.minecraft.world.entity.ai.attributes.Attributes;
           import net.minecraft.world.entity.player.Player;
-          import net.minecraft.world.food.FoodData;
+          import net.minecraft.world.level.block.state.BlockState;
+          import net.minecraft.world.phys.AABB;
           import net.minecraft.world.phys.Vec3;
           import net.neoforged.bus.api.SubscribeEvent;
           import net.neoforged.fml.common.EventBusSubscriber;
           import net.neoforged.neoforge.event.tick.ServerTickEvent;
           import net.neoforged.neoforge.server.ServerLifecycleHooks;
+          import org.joml.Vector3f;
 
-          import java.util.ArrayList;
-          import java.util.Comparator;
-          import java.util.HashMap;
-          import java.util.Iterator;
-          import java.util.List;
+          import java.util.Comparator;import java.util.HashMap;
           import java.util.Map;
           import java.util.UUID;
 
-          @EventBusSubscriber(modid = PureDevourMod.MODID)
-          public class ChestDevourManager {
-              private static final long DURATION_MS = 3000L;
+          @EventBusSubscriber(modid = EightGatesMod.MODID)
+          public class GateManager {
+              public static final Map<UUID, Integer> GATE_LEVEL = new HashMap<>();
+              private static final Map<UUID, Long> END_TIME = new HashMap<>();
               private static final Map<UUID, Long> COOLDOWN = new HashMap<>();
-              private static final List<Session> SESSIONS = new ArrayList<>();
+              private static final Map<UUID, Integer> ELEPHANT_STAGE = new HashMap<>();
+              private static final Map<UUID, Integer> ELEPHANT_TICKS = new HashMap<>();
+              private static final Map<UUID, Long> ELEPHANT_END_TIME = new HashMap<>();
 
-              private static class TargetData {
-                  final UUID entityId;
-                  final Vec3 startPos;
-                  final float height;
-                  boolean swallowed = false;
+              private static final long[] GATE_DURATIONS_MS = new long[]{
+                  0L,
+                  270000L, // 1门 4分30秒
+                  240000L, // 2门 4分00秒
+                  210000L, // 3门 3分30秒
+                  180000L, // 4门 3分00秒
+                  150000L, // 5门 2分30秒
+                  120000L, // 6门 2分00秒
+                  90000L,  // 7门 1分30秒
+                  60000L   // 8门 1分00秒
+              };
 
-                  TargetData(UUID entityId, Vec3 startPos, float height) {
-                      this.entityId = entityId;
-                      this.startPos = startPos;
-                      this.height = height;
-                  }
-              }
+              private static final ResourceLocation SPEED_ID = ResourceLocation.fromNamespaceAndPath(EightGatesMod.MODID, "gate_speed");
+              private static final ResourceLocation ATTACK_ID = ResourceLocation.fromNamespaceAndPath(EightGatesMod.MODID, "gate_attack");
+              private static final ResourceLocation HASTE_ID = ResourceLocation.fromNamespaceAndPath(EightGatesMod.MODID, "gate_haste");
+              private static final ResourceLocation JUMP_ID = ResourceLocation.fromNamespaceAndPath(EightGatesMod.MODID, "gate_jump");
+              private static final ResourceLocation RESIST_ID = ResourceLocation.fromNamespaceAndPath(EightGatesMod.MODID, "gate_resist");
 
-              private static class Session {
-                  final UUID playerId;
-                  final long startTime;
-                  final List<TargetData> targets = new ArrayList<>();
+              public static void toggleGate(ServerPlayer player) {
+                  UUID uuid = player.getUUID();
+                  int current = GATE_LEVEL.getOrDefault(uuid, 0);
 
-                  Session(UUID playerId, long startTime) {
-                      this.playerId = playerId;
-                      this.startTime = startTime;
-                  }
-              }
-
-              public static void castChestDevour(ServerPlayer player) {
-                  UUID pid = player.getUUID();
-                  if (isCooling(player)) return;
-
-                  Vec3 eye = player.getEyePosition();
-                  Vec3 look = player.getLookAngle();
-
-                  List<LivingEntity> candidates = new ArrayList<>();
-                  var list = player.level().getEntitiesOfClass(
-                      LivingEntity.class,
-                      player.getBoundingBox().inflate(10.5D),
-                      e -> isValidTarget(player, e, eye, look)
-                  );
-                  candidates.addAll(list);
-                  candidates.sort(Comparator.comparingDouble(e -> e.distanceToSqr(player)));
-
-                  if (candidates.isEmpty()) return;
-
-                  int limit = Math.min(10, candidates.size());
-                  long now = System.currentTimeMillis();
-                  Session session = new Session(pid, now);
-
-                  for (int i = 0; i < limit; i++) {
-                      LivingEntity target = candidates.get(i);
-                      session.targets.add(new TargetData(target.getUUID(), target.position(), target.getBbHeight()));
-                      target.setNoGravity(true);
-                      if (target instanceof Mob mob) {
-                          mob.setNoAi(true);
-                      }
-                      target.setDeltaMovement(Vec3.ZERO);
-                      target.fallDistance = 0.0F;
+                  if (current >= 8) {
+                      return;
                   }
 
-                  SESSIONS.add(session);
-                  setCooldown(player, 4000L);
+                  if (current == 0 && isCooling(player)) return;
+
+                  int next = current + 1;
+                  GATE_LEVEL.put(uuid, next);
+                  END_TIME.put(uuid, System.currentTimeMillis() + GATE_DURATIONS_MS[next]);
+                  applyModifiers(player, next);
 
                   ServerLevel level = player.serverLevel();
                   level.playSound(null, player.getX(), player.getY(), player.getZ(),
-                      SoundEvents.EVOKER_PREPARE_SUMMON, SoundSource.PLAYERS, 1.2F, 0.7F);
-                  level.playSound(null, player.getX(), player.getY(), player.getZ(),
-                      SoundEvents.CONDUIT_ACTIVATE, SoundSource.PLAYERS, 0.8F, 1.1F);
-              }
+                      SoundEvents.BEACON_ACTIVATE, SoundSource.PLAYERS, 1.2F, 0.6F + next * 0.05F);
 
-              private static boolean isValidTarget(ServerPlayer player, LivingEntity e, Vec3 eye, Vec3 look) {
-                  if (e == player || !e.isAlive()) return false;
-                  if (e instanceof Player) return false;
-                  if (e instanceof TamableAnimal tame) {
-                      if (tame.isTame() || tame.getOwner() != null) return false;
+                  if (next >= 5) {
+                      triggerGateBlast(player, next);
                   }
 
-                  Vec3 center = e.getBoundingBox().getCenter();
-                  Vec3 to = center.subtract(eye);
-                  double dist = to.length();
-                  if (dist < 0.2D || dist > 10.0D) return false;
-
-                  double dot = to.normalize().dot(look);
-                  return dot >= 0.52D;
+                  String name = switch (next) {
+                      case 1 -> "开门";
+                      case 2 -> "休门";
+                      case 3 -> "生门";
+                      case 4 -> "伤门";
+                      case 5 -> "杜门";
+                      case 6 -> "景门";
+                      case 7 -> "惊门";
+                      default -> "死门";
+                  };
+                  player.displayClientMessage(Component.literal(name + "·开！"), true);
               }
 
-              private static void applyNutrition(ServerPlayer player, float chickenLegs) {
-                  float hungerToAdd = chickenLegs * 2.0F;
-                  FoodData food = player.getFoodData();
+              public static void closeCurrentGates(ServerPlayer player) {
+                  UUID uuid = player.getUUID();
+                  int current = GATE_LEVEL.getOrDefault(uuid, 0);
+                  if (current <= 0) return;
+                  if (current >= 8) {
+                      player.displayClientMessage(Component.literal("死门已开，无法主动关闭！"), true);
+                      return;
+                  }
+                  endGates(player);
+              }
 
-                  float curHunger = food.getFoodLevel();
-                  float hungerSpace = 20.0F - curHunger;
-                  float addHunger = Math.min(hungerToAdd, hungerSpace);
-                  food.setFoodLevel((int) Math.round(curHunger + addHunger));
+              private static void triggerGateBlast(ServerPlayer player, int gate) {
+                  ServerLevel level = player.serverLevel();
+                  Vec3 center = player.position().add(0, player.getEyeHeight() * 0.5, 0);
 
-                  float overflowHunger = hungerToAdd - addHunger;
-                  if (overflowHunger > 0.001F) {
-                      float satToAdd = overflowHunger * 2.0F;
-                      float curSat = food.getSaturationLevel();
-                      float satSpace = Math.max(0.0F, 20.0F - curSat);
-                      float addSat = Math.min(satToAdd, satSpace);
-                      food.setSaturation(curSat + addSat);
+                  level.playSound(null, player.getX(), player.getY(), player.getZ(),
+                      SoundEvents.GENERIC_EXPLODE, SoundSource.PLAYERS, 1.1F, 0.7F + gate * 0.05F);
+                  level.sendParticles(ParticleTypes.EXPLOSION, center.x, center.y, center.z, 4, 0.6, 0.4, 0.6, 0.0);
+                  level.sendParticles(ParticleTypes.CLOUD, center.x, center.y, center.z, 35, 1.2, 0.6, 1.2, 0.2);
 
-                      float overflowSat = satToAdd - addSat;
-                      if (overflowSat > 0.001F) {
-                          float heal = overflowSat * 0.5F;
-                          if (heal > 0.0F && player.getHealth() < player.getMaxHealth()) {
-                              player.heal(heal);
+                  DustParticleOptions steam = gateSteamParticle(gate);
+                  level.sendParticles(steam, center.x, center.y, center.z, 45, 1.5, 0.8, 1.5, 0.15);
+
+                  double radius = 4.0D + gate * 0.4D;
+                  AABB box = player.getBoundingBox().inflate(radius);
+                  for (LivingEntity e : level.getEntitiesOfClass(LivingEntity.class, box)) {
+                      if (e == player) continue;
+                      Vec3 push = e.position().subtract(center);
+                      if (push.lengthSqr() < 1.0E-4D) {
+                          push = player.getLookAngle();
+                      }
+                      push = push.normalize().scale(1.2D + gate * 0.15D);
+                      e.push(push.x, 0.5D, push.z);
+                      e.hurtMarked = true;
+                  }
+
+                  if (gate >= 6) {
+                      breakBlocksSphere(level, BlockPos.containing(player.position()), Math.min(3, gate - 4));
+                  }
+              }
+
+              private static DustParticleOptions gateSteamParticle(int gate) {
+                  if (gate <= 5) return new DustParticleOptions(new Vector3f(0.2F, 1.0F, 0.2F), 1.5F);
+                  if (gate == 6) return new DustParticleOptions(new Vector3f(1.0F, 1.0F, 1.0F), 1.8F);
+                  if (gate == 7) return new DustParticleOptions(new Vector3f(0.3F, 0.6F, 1.0F), 2.0F);
+                  return new DustParticleOptions(new Vector3f(1.0F, 0.1F, 0.1F), 2.4F);
+              }
+
+              public static void endGates(ServerPlayer player) {
+                  UUID uuid = player.getUUID();
+                  int level = GATE_LEVEL.getOrDefault(uuid, 0);
+                  if (level == 0) return;
+
+                  GATE_LEVEL.remove(uuid);
+                  END_TIME.remove(uuid);
+                  ELEPHANT_STAGE.remove(uuid);
+                  ELEPHANT_TICKS.remove(uuid);
+                  ELEPHANT_END_TIME.remove(uuid);
+                  FinisherAnimState.clear(uuid);
+                  removeModifiers(player);
+                  setCooldown(player, 3000L);
+
+                  if (level >= 8) {
+                      player.displayClientMessage(Component.literal("八门遁甲·结束（死门必死）"), true);
+                      player.hurt(player.damageSources().genericKill(), Float.MAX_VALUE);
+                      return;
+                  }
+
+                  TrainingData training = TrainingData.get(player.serverLevel());
+                  double tLevel = training.getLevel(uuid);
+                  double reduction = Math.min(0.8D, tLevel / 100.0D);
+                  double factor = 1.0D - reduction;
+
+                  int effectDuration = Math.max(100, (int) Math.round(1200.0D * factor));
+
+                  player.addEffect(new MobEffectInstance(MobEffects.WEAKNESS, effectDuration, 1));
+                  player.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, effectDuration, 1));
+
+                  float maxHp = player.getMaxHealth();
+                  float baseRatio = Math.min(0.85F, 0.12F * level);
+                  float damage = (float)(maxHp * baseRatio * factor);
+                  if (damage > 0.0F) {
+                      player.setHealth(Math.max(1.0F, player.getHealth() - damage));
+                  }
+
+                  player.serverLevel().playSound(null, player.getX(), player.getY(), player.getZ(),
+                      SoundEvents.PLAYER_HURT, SoundSource.PLAYERS, 1.0F, 0.8F);
+                  player.displayClientMessage(Component.literal("八门遁甲·结束（反噬结算）"), true);
+              }
+
+              private static void applyModifiers(ServerPlayer player, int level) {
+                  removeModifiers(player);
+
+                  int speedAmp = Math.min(4, level - 1);
+                  player.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SPEED, 6000, speedAmp, true, false));
+
+                  double speedAttrAdd = Math.min(0.5D, 0.1D * level);
+                  addModifier(player, Attributes.MOVEMENT_SPEED, SPEED_ID, speedAttrAdd, AttributeModifier.Operation.ADD_VALUE);
+
+                  double attackAdd = switch (level) {
+                      case 1 -> 10; case 2 -> 14; case 3 -> 17;
+                      case 4 -> 23; case 5 -> 47; case 6 -> 95;
+                      case 7 -> 254; case 8 -> 1048; default -> 0;
+                  };
+                  addModifier(player, Attributes.ATTACK_DAMAGE, ATTACK_ID, attackAdd, AttributeModifier.Operation.ADD_VALUE);
+
+                  double hasteAdd = level >= 1 ? 0.4 : 0;
+                  addModifier(player, Attributes.BLOCK_BREAK_SPEED, HASTE_ID, hasteAdd, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
+
+                  double jumpAdd = level >= 1 ? 0.8 : 0;
+                  addModifier(player, Attributes.JUMP_STRENGTH, JUMP_ID, jumpAdd, AttributeModifier.Operation.ADD_VALUE);
+
+                  double resistAdd = switch (level) {
+                      case 1, 2 -> 0.2; case 3 -> 0.4;
+                      case 4, 5 -> 0.6; case 6, 7 -> 0.8;
+                      case 8 -> 0.95; default -> 0;
+                  };
+                  addModifier(player, Attributes.KNOCKBACK_RESISTANCE, RESIST_ID, resistAdd, AttributeModifier.Operation.ADD_VALUE);
+              }
+
+              private static void addModifier(ServerPlayer player, Attribute attribute, ResourceLocation id, double amount, AttributeModifier.Operation op) {
+                  AttributeInstance inst = player.getAttribute(attribute);
+                  if (inst == null) return;
+                  inst.removeModifier(id);
+                  inst.addPermanentModifier(new AttributeModifier(id, amount, op));
+              }
+
+              private static void removeModifiers(ServerPlayer player) {
+                  removeModifier(player, Attributes.MOVEMENT_SPEED, SPEED_ID);
+                  removeModifier(player, Attributes.ATTACK_DAMAGE, ATTACK_ID);
+                  removeModifier(player, Attributes.BLOCK_BREAK_SPEED, HASTE_ID);
+                  removeModifier(player, Attributes.JUMP_STRENGTH, JUMP_ID);
+                  removeModifier(player, Attributes.KNOCKBACK_RESISTANCE, RESIST_ID);
+                  player.removeEffect(MobEffects.MOVEMENT_SPEED);
+              }
+
+              private static void removeModifier(ServerPlayer player, Attribute attribute, ResourceLocation id) {
+                  AttributeInstance inst = player.getAttribute(attribute);
+                  if (inst != null) inst.removeModifier(id);
+              }
+
+              public static void castFinisher(ServerPlayer player) {
+                  UUID uuid = player.getUUID();
+                  int level = GATE_LEVEL.getOrDefault(uuid, 0);
+                  if (level < 1) return;
+
+                  if (level <= 4) {
+                      if (isCooling(player)) return;
+                      castInitialLotus(player, level);
+                      setCooldown(player, 1800L);
+                  } else if (level == 5) {
+                      if (isCooling(player)) return;
+                      castInnerLotus(player);
+                      setCooldown(player, 2200L);
+                  } else if (level == 6) {
+                      if (isCooling(player)) return;
+                      castMorningPeacock(player);
+                      setCooldown(player, 2000L);
+                  } else if (level == 7) {
+                      if (isCooling(player)) return;
+                      castDaytimeTiger(player);
+                      setCooldown(player, 2500L);
+                  } else if (level >= 8) {
+                      if (ELEPHANT_STAGE.containsKey(uuid)) return;
+
+                      Long end = ELEPHANT_END_TIME.get(uuid);
+                      long now = System.currentTimeMillis();
+
+                      if (end != null && now - end <= 5000L) {
+                          ELEPHANT_END_TIME.remove(uuid);
+                          castNightGuy(player);
+                          return;
+                      }
+
+                      if (isCooling(player)) return;
+                      startEveningElephant(player);
+                      setCooldown(player, 1500L);
+                  }
+              }
+
+              private static void castInitialLotus(ServerPlayer player, int gate) {
+                  FinisherAnimState.trigger(player.getUUID(), 0, 1200L);
+                  ServerLevel level = player.serverLevel();
+                  Vec3 center = player.position();
+
+                  LivingEntity target = findNearest(player, 4.5D);
+                  if (target != null) {
+                      target.setNoGravity(true);
+                      if (target instanceof Mob mob) mob.setNoAi(true);
+                      target.setPos(center.x, center.y + 1.8D, center.z);
+                  }
+
+                  float dmg = 35.0F + gate * 20.0F;
+                  AABB box = player.getBoundingBox().inflate(3.5D);
+                  for (LivingEntity e : level.getEntitiesOfClass(LivingEntity.class, box)) {
+                      if (e == player) continue;
+                      e.hurt(player.damageSources().playerAttack(player), dmg);
+                      if (e instanceof Mob mob) {
+                          mob.setNoAi(false);
+                          mob.setNoGravity(false);
+                      }
+                  }
+
+                  level.sendParticles(ParticleTypes.EXPLOSION, center.x, center.y + 0.2, center.z, 4, 0.5, 0.2, 0.5, 0.0);
+                  level.sendParticles(ParticleTypes.CLOUD, center.x, center.y + 0.2, center.z, 30, 1.2, 0.3, 1.2, 0.2);
+                  level.playSound(null, center.x, center.y, center.z, SoundEvents.GENERIC_EXPLODE, SoundSource.PLAYERS, 1.0F, 1.3F);
+                  breakBlocksSphere(level, BlockPos.containing(center), 2);
+                  player.displayClientMessage(Component.literal("表莲华！"), true);
+              }
+
+              private static void castInnerLotus(ServerPlayer player) {
+                  FinisherAnimState.trigger(player.getUUID(), 5, 1400L);
+                  ServerLevel level = player.serverLevel();
+                  Vec3 center = player.position();
+
+                  AABB box = player.getBoundingBox().inflate(6.0D);
+                  int count = 0;
+                  for (LivingEntity e : level.getEntitiesOfClass(LivingEntity.class, box)) {
+                      if (e == player) continue;
+                      if (count >= 6) break;
+                      count++;
+                      e.hurt(player.damageSources().playerAttack(player), 150.0F);
+                      Vec3 push = e.position().subtract(center).normalize().scale(2.0D);
+                      e.push(push.x, 0.8D, push.z);
+                  }
+
+                  for (int i = 0; i < 6; i++) {
+                      double y = center.y + i * 0.4;
+                      level.sendParticles(ParticleTypes.EXPLOSION, center.x, y, center.z, 2, 0.8, 0.2, 0.8, 0.0);
+                      level.sendParticles(ParticleTypes.CLOUD, center.x, y, center.z, 20, 1.0, 0.3, 1.0, 0.2);
+                  }
+                  DustParticleOptions green = new DustParticleOptions(new Vector3f(0.2F, 1.0F, 0.2F), 1.8F);
+                  level.sendParticles(green, center.x, center.y + 1.0, center.z, 60, 1.5, 1.5, 1.5, 0.2);level.playSound(null, center.x, center.y, center.z, SoundEvents.GENERIC_EXPLODE, SoundSource.PLAYERS, 1.4F, 1.0F);
+                  breakBlocksSphere(level, BlockPos.containing(center), 3);
+                  player.displayClientMessage(Component.literal("里莲华！"), true);
+              }
+
+              private static void castMorningPeacock(ServerPlayer player) {
+                  FinisherAnimState.trigger(player.getUUID(), 1, 1400L);
+                  ServerLevel levelObj = player.serverLevel();
+                  Vec3 look = player.getLookAngle();
+                  Vec3 origin = player.position().add(0, player.getEyeHeight(), 0);
+
+                  for (int i = 0; i < 30; i++) {
+                      double d = 1.0 + i * 0.4;
+                      Vec3 p = origin.add(look.scale(d));
+                      levelObj.sendParticles(ParticleTypes.FLAME, p.x, p.y, p.z, 4, 0.3, 0.3, 0.3, 0.05);
+                      levelObj.sendParticles(ParticleTypes.CAMPFIRE_COSY_SMOKE, p.x, p.y, p.z, 1, 0.2, 0.2, 0.2, 0.02);
+                  }
+                  damageCone(player, origin, look, 8.0, 0.7, 30.0F, 1.2);
+                  levelObj.playSound(null, player.getX(), player.getY(), player.getZ(),
+                      SoundEvents.GENERIC_EXPLODE, SoundSource.PLAYERS, 1.0F, 1.5F);
+                  player.displayClientMessage(Component.literal("朝孔雀！"), true);
+              }
+
+              private static void castDaytimeTiger(ServerPlayer player) {
+                  FinisherAnimState.trigger(player.getUUID(), 2, 1200L);
+                  ServerLevel levelObj = player.serverLevel();
+                  Vec3 look = player.getLookAngle();
+                  Vec3 origin = player.position().add(0, player.getEyeHeight(), 0);
+                  Vec3 center = origin.add(look.scale(3.5));
+
+                  levelObj.sendParticles(ParticleTypes.EXPLOSION, center.x, center.y, center.z, 8, 1.2, 1.2, 1.2, 0.0);
+                  levelObj.sendParticles(ParticleTypes.CLOUD, center.x, center.y, center.z, 40, 1.5, 1.2, 1.5, 0.2);
+                  DustParticleOptions white = new DustParticleOptions(new Vector3f(0.8F, 0.95F, 1.0F), 2.0F);
+                  levelObj.sendParticles(white, center.x, center.y, center.z, 40, 1.2, 1.0, 1.2, 0.1);
+
+                  AABB box = new AABB(center.x - 4.5, center.y - 2.5, center.z - 4.5, center.x + 4.5, center.y + 2.5, center.z + 4.5);
+                  for (LivingEntity e : levelObj.getEntitiesOfClass(LivingEntity.class, box)) {
+                      if (e == player) continue;
+                      e.hurt(player.damageSources().playerAttack(player), 80.0F);
+                      Vec3 push = e.position().subtract(center).normalize().scale(2.2);
+                      e.push(push.x, 0.8, push.z);
+                  }
+                  levelObj.playSound(null, player.getX(), player.getY(), player.getZ(),
+                      SoundEvents.WARDEN_SONIC_BOOM, SoundSource.PLAYERS, 1.2F, 1.0F);
+                  player.displayClientMessage(Component.literal("昼虎！"), true);
+              }
+
+              private static void startEveningElephant(ServerPlayer player) {
+                  UUID uuid = player.getUUID();
+                  ELEPHANT_STAGE.put(uuid, 1);
+                  ELEPHANT_TICKS.put(uuid, 0);
+                  ELEPHANT_END_TIME.remove(uuid);
+                  FinisherAnimState.trigger(uuid, 3, 2600L);
+                  player.displayClientMessage(Component.literal("夕象·一速！"), true);
+              }
+
+              private static void tickEveningElephant(ServerPlayer player) {
+                  UUID uuid = player.getUUID();
+                  Integer stage = ELEPHANT_STAGE.get(uuid);
+                  if (stage == null) return;
+
+                  int ticks = ELEPHANT_TICKS.getOrDefault(uuid, 0) + 1;
+                  ELEPHANT_TICKS.put(uuid, ticks);
+
+                  if (ticks % 10 != 0) return;
+
+                  ServerLevel levelObj = player.serverLevel();
+                  Vec3 look = player.getLookAngle();
+                  Vec3 origin = player.position().add(0, player.getEyeHeight(), 0);
+
+                  double range = switch (stage) {
+                      case 1 -> 5.0;
+                      case 2 -> 7.0;
+                      case 3 -> 9.0;
+                      case 4 -> 12.0;
+                      default -> 16.0;
+                  };
+                  float damage = switch (stage) {
+                      case 1 -> 120.0F;
+                      case 2 -> 180.0F;
+                      case 3 -> 260.0F;
+                      case 4 -> 400.0F;
+                      default -> 800.0F;
+                  };
+                  float pitch = 0.8F + stage * 0.15F;
+
+                  Vec3 impact = origin.add(look.scale(Math.min(range, 10.0)));
+                  levelObj.sendParticles(ParticleTypes.SONIC_BOOM, impact.x, impact.y, impact.z, 1, 0.0, 0.0, 0.0, 0.0);
+                  levelObj.sendParticles(ParticleTypes.EXPLOSION, impact.x, impact.y, impact.z, 2, 0.4, 0.4, 0.4, 0.0);
+                  levelObj.sendParticles(ParticleTypes.CLOUD, impact.x, impact.y, impact.z, 30 + stage * 10, 1.0, 0.8, 1.0, 0.25);
+
+                  DustParticleOptions waveColor = new DustParticleOptions(new Vector3f(0.75F, 0.95F, 1.0F), 2.2F);
+                  for (int i = 0; i < 40; i++) {
+                      double dist = (range / 40.0) * i;
+                      Vec3 p = origin.add(look.scale(dist));
+                      levelObj.sendParticles(waveColor, p.x, p.y, p.z, 2, 0.35, 0.35, 0.35, 0.1);
+                  }
+
+                  levelObj.playSound(null, impact.x, impact.y, impact.z,
+                      SoundEvents.WARDEN_SONIC_BOOM, SoundSource.PLAYERS, 1.5F, pitch);
+                  levelObj.playSound(null, impact.x, impact.y, impact.z,
+                      SoundEvents.GENERIC_EXPLODE, SoundSource.PLAYERS, 1.0F, pitch + 0.2F);
+
+                  damageLineCone(player, origin, look, range, 0.72, damage, 2.5 + stage * 0.5);
+
+                  if (stage < 5) {
+                      int next = stage + 1;
+                      ELEPHANT_STAGE.put(uuid, next);
+                      ELEPHANT_TICKS.put(uuid, 0);
+                      String stageName = switch (next) {
+                          case 2 -> "二速";
+                          case 3 -> "三速";
+                          case 4 -> "四速";
+                          default -> "五速";
+                      };
+                      player.displayClientMessage(Component.literal("夕象·" + stageName + "！"), true);
+                  } else {
+                      ELEPHANT_STAGE.remove(uuid);
+                      ELEPHANT_TICKS.remove(uuid);
+                      ELEPHANT_END_TIME.put(uuid, System.currentTimeMillis());
+                      player.displayClientMessage(Component.literal("夕象完成！5秒内再按R发动夜凯"), true);
+                  }
+              }
+
+              private static void applyNightGuyDamage(ServerPlayer player, LivingEntity target) {
+                  if (target == player || !target.isAlive()) return;
+                  double maxHp = target.getMaxHealth();
+                  double current = target.getHealth();
+                  double ninetyPercent = maxHp * 0.9D;
+
+                  if (current <= ninetyPercent) {
+                      target.setHealth(0.0F);
+                      target.hurt(player.damageSources().genericKill(), Float.MAX_VALUE);
+                  } else {
+                      target.setHealth((float)(current - ninetyPercent));
+                      target.hurtTime = 10;
+                      target.invulnerableTime = 0;
+                      target.level().playSound(null, target.getX(), target.getY(), target.getZ(),
+                          SoundEvents.PLAYER_ATTACK_CRIT, SoundSource.PLAYERS, 1.5F, 0.6F);
+                  }
+              }
+
+              private static void castNightGuy(ServerPlayer player) {
+                  FinisherAnimState.trigger(player.getUUID(), 4, 1500L);
+                  ServerLevel levelObj = player.serverLevel();
+                  Vec3 origin = player.position().add(0, player.getEyeHeight(), 0);
+
+                  LivingEntity locked = findNearest(player, 30.0D);
+                  Vec3 look = player.getLookAngle();
+
+                  if (locked != null) {
+                      Vec3 targetCenter = locked.position().add(0, locked.getBbHeight() * 0.5, 0);
+                      Vec3 fromOrigin = targetCenter.subtract(origin);
+                      if (fromOrigin.lengthSqr() > 1.0E-4D) {
+                          look = fromOrigin.normalize();
+                      }
+                      double dist = Math.min(12.0D, fromOrigin.length());
+                      Vec3 dest = origin.add(look.scale(Math.max(1.5D, dist - 1.5D))).subtract(0, player.getEyeHeight(), 0);
+                      player.teleportTo(dest.x, dest.y, dest.z);
+                      player.hurtMarked = true;
+
+                      applyNightGuyDamage(player, locked);
+                      levelObj.sendParticles(ParticleTypes.EXPLOSION_EMITTER,
+                          locked.getX(), locked.getY() + locked.getBbHeight() * 0.5, locked.getZ(),
+                          4, 1.0, 1.0, 1.0, 0.0);
+                  } else {
+                      player.setDeltaMovement(look.x * 2.0D, Math.max(0.1D, look.y * 0.6D), look.z * 2.0D);
+                      player.hurtMarked = true;
+                  }
+
+                  DustParticleOptions red = new DustParticleOptions(new Vector3f(1.0F, 0.05F, 0.05F), 2.5F);
+                  DustParticleOptions white = new DustParticleOptions(new Vector3f(1.0F, 1.0F, 1.0F), 2.0F);
+
+                  for (int i = 0; i < 80; i++) {
+                      double d = i * 0.45;
+                      Vec3 p = origin.add(look.scale(d));
+                      levelObj.sendParticles(ParticleTypes.DRAGON_BREATH, p.x, p.y, p.z, 2, 0.35, 0.35, 0.35, 0.1);
+                      levelObj.sendParticles(ParticleTypes.CRIMSON_SPORE, p.x, p.y, p.z, 2, 0.45, 0.45, 0.45, 0.05);
+                      levelObj.sendParticles(red, p.x, p.y, p.z, 2, 0.3, 0.3, 0.3, 0.05);
+                      levelObj.sendParticles(white, p.x, p.y, p.z, 1, 0.25, 0.25, 0.25, 0.05);
+                  }
+
+                  levelObj.sendParticles(ParticleTypes.EXPLOSION_EMITTER,
+                      origin.x + look.x * 8.0, origin.y + look.y * 8.0, origin.z + look.z * 8.0,
+                      4, 2.0, 2.0, 2.0, 0.0);
+                  levelObj.playSound(null, player.getX(), player.getY(), player.getZ(),
+                      SoundEvents.GENERIC_EXPLODE, SoundSource.PLAYERS, 2.0F, 0.5F);
+                  levelObj.playSound(null, player.getX(), player.getY(), player.getZ(),
+                      SoundEvents.WARDEN_SONIC_BOOM, SoundSource.PLAYERS, 2.0F, 0.6F);
+
+                  Vec3 end = origin.add(look.scale(26.0));
+                  AABB box = new AABB(origin, end).inflate(5.0);
+                  for (LivingEntity e : levelObj.getEntitiesOfClass(LivingEntity.class, box)) {
+                      if (e == player) continue;
+                      if (locked != null && e.getUUID().equals(locked.getUUID())) continue;
+                      applyNightGuyDamage(player, e);
+                  }
+
+                  BlockPos startPos = BlockPos.containing(origin);
+                  BlockPos endPos = BlockPos.containing(end);
+                  for (BlockPos pos : BlockPos.betweenClosed(
+                      Math.min(startPos.getX(), endPos.getX()) - 1, Math.min(startPos.getY(), endPos.getY()) - 1, Math.min(startPos.getZ(), endPos.getZ()) - 1,
+                      Math.max(startPos.getX(), endPos.getX()) + 1, Math.max(startPos.getY(), endPos.getY()) + 1, Math.max(startPos.getZ(), endPos.getZ()) + 1
+                  )) {
+                      BlockState st = levelObj.getBlockState(pos);
+                      if (!st.isAir() && st.getDestroySpeed(levelObj, pos) >= 0.0F && st.getDestroySpeed(levelObj, pos) <= 50.0F) {
+                          levelObj.destroyBlock(pos.immutable(), false);
+                      }
+                  }
+
+                  player.displayClientMessage(Component.literal("夜凯！"), true);
+                  endGates(player);
+              }
+
+              private static LivingEntity findNearest(ServerPlayer player, double range) {
+                  return player.level().getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().inflate(range),
+                      e -> !(e instanceof Player) && e.isAlive())
+                      .stream()
+                      .min(Comparator.comparingDouble(e -> e.distanceToSqr(player)))
+                      .orElse(null);
+              }
+
+              private static void breakBlocksSphere(ServerLevel level, BlockPos center, int radius) {
+                  for (BlockPos pos : BlockPos.betweenClosed(
+                      center.offset(-radius, -radius, -radius),
+                      center.offset(radius, radius, radius)
+                  )) {
+                      double dx = pos.getX() + 0.5 - (center.getX() + 0.5);
+                      double dy = pos.getY() + 0.5 - (center.getY() + 0.5);
+                      double dz = pos.getZ() + 0.5 - (center.getZ() + 0.5);
+                      if (dx * dx + dy * dy + dz * dz <= radius * radius) {
+                          BlockState st = level.getBlockState(pos);
+                          if (!st.isAir() && st.getDestroySpeed(level, pos) >= 0.0F && st.getDestroySpeed(level, pos) <= 50.0F) {
+                              level.destroyBlock(pos.immutable(), false);
                           }
                       }
+                  }
+              }
+
+              private static void damageCone(ServerPlayer player, Vec3 origin, Vec3 look, double range, double dotThreshold, float damage, double knockback) {
+                  AABB box = player.getBoundingBox().inflate(range);
+                  for (LivingEntity e : player.level().getEntitiesOfClass(LivingEntity.class, box)) {
+                      if (e == player) continue;
+                      Vec3 to = e.position().add(0, e.getBbHeight() * 0.5, 0).subtract(origin);
+                      double dist = to.length();
+                      if (dist > range) continue;
+                      if (to.normalize().dot(look) < dotThreshold) continue;
+                      e.hurt(player.damageSources().playerAttack(player), damage);
+                      Vec3 push = to.normalize().scale(knockback);
+                      e.push(push.x, 0.4, push.z);}
+              }
+
+              private static void damageLineCone(ServerPlayer player, Vec3 origin, Vec3 look, double range, double dotThreshold, float damage, double knockback) {
+                  AABB box = player.getBoundingBox().inflate(range);
+                  for (LivingEntity e : player.level().getEntitiesOfClass(LivingEntity.class, box)) {
+                      if (e == player) continue;
+                      Vec3 center = e.position().add(0, e.getBbHeight() * 0.5, 0);
+                      Vec3 to = center.subtract(origin);
+                      double dist = to.length();
+                      if (dist > range || dist < 0.3) continue;
+                      if (to.normalize().dot(look) < dotThreshold) continue;
+                      e.hurt(player.damageSources().playerAttack(player), damage);
+                      Vec3 push = to.normalize().scale(knockback);
+                      e.push(push.x, 0.6, push.z);
                   }
               }
 
@@ -271,135 +874,37 @@ jobs:
 
               @SubscribeEvent
               public static void onServerTick(ServerTickEvent.Post event) {
-                  if (SESSIONS.isEmpty()) {
-                      ChestDevourState.current = null;
-                      return;
-                  }
-
+                  if (GATE_LEVEL.isEmpty() && ELEPHANT_STAGE.isEmpty()) return;
                   MinecraftServer server = ServerLifecycleHooks.getCurrentServer();
                   if (server == null) return;
 
                   long now = System.currentTimeMillis();
-                  ChestDevourState.SessionVisual visual = new ChestDevourState.SessionVisual();
 
-                  Iterator<Session> it = SESSIONS.iterator();
-                  while (it.hasNext()) {
-                      Session session = it.next();
-                      long elapsed = now - session.startTime;
+                  for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+                      UUID uuid = player.getUUID();
+                      int level = GATE_LEVEL.getOrDefault(uuid, 0);
 
-                      if (elapsed >= DURATION_MS) {
-                          unfreezeAll(server, session);
-                          it.remove();
-                          continue;
-                      }
+                      if (level > 0) {
+                          Long end = END_TIME.get(uuid);
+                          if (end != null && now >= end) {
+                              endGates(player);
+                              continue;
+                          }
 
-                      ServerPlayer player = server.getPlayerList().getPlayer(session.playerId);
-                      if (player == null || !player.isAlive()) {
-                          unfreezeAll(server, session);
-                          it.remove();
-                          continue;
-                      }
-
-                      float chestOpen;
-                      if (elapsed < 600L) {
-                          chestOpen = elapsed / 600.0F;
-                      } else if (elapsed < 2400L) {
-                          chestOpen = 1.0F;
-                      } else {
-                          chestOpen = 1.0F - (elapsed - 2400L) / 600.0F;
-                      }
-                      chestOpen = Mth.clamp(chestOpen, 0.0F, 1.0F);
-
-                      float extend;
-                      if (elapsed < 300L) {
-                          extend = 0.0F;
-                      } else if (elapsed < 700L) {
-                          extend = (elapsed - 300L) / 400.0F;
-                      } else if (elapsed < 2200L) {
-                          extend = 1.0F;
-                      } else {
-                          extend = 1.0F - (elapsed - 2200L) / 400.0F;
-                      }
-                      extend = Mth.clamp(extend, 0.0F, 1.0F);
-
-                      visual.playerId = session.playerId;
-                      visual.chestOpen = chestOpen;
-                      visual.tentacleExtend = extend;
-                      visual.targets.clear();
-
-                      Vec3 chestPos = player.position().add(0.0D, 1.15D, 0.0D);
-
-                      for (TargetData td : session.targets) {
-                          var entity = player.serverLevel().getEntity(td.entityId);
-                          if (entity instanceof LivingEntity target && target.isAlive() && !td.swallowed) {
-                              if (elapsed >= 1800L) {
-                                  td.swallowed = true;
-                                  applyNutrition(player, 1.0F);
-
-                                  Vec3 pos = target.position();
-                                  ServerLevel level = player.serverLevel();
-                                  level.sendParticles(ParticleTypes.HEART, pos.x, pos.y + td.height * 0.5D, pos.z,
-                                      6, 0.3D, 0.3D, 0.3D, 0.1D);
-                                  level.sendParticles(ParticleTypes.CRIT, pos.x, pos.y + td.height * 0.5D, pos.z,
-                                      8, 0.3D, 0.3D, 0.3D, 0.15D);
-                                  level.sendParticles(ParticleTypes.POOF, pos.x, pos.y + 0.2D, pos.z,
-                                      6, 0.25D, 0.2D, 0.25D, 0.05D);
-
-                                  level.playSound(null, pos.x, pos.y, pos.z,
-                                      SoundEvents.EVOKER_FANGS_ATTACK, SoundSource.PLAYERS, 1.0F, 0.9F);
-                                  level.playSound(null, player.getX(), player.getY(), player.getZ(),
-                                      SoundEvents.GENERIC_EAT, SoundSource.PLAYERS, 1.0F, 0.8F);
-
-                                  target.stopRiding();
-                                  target.ejectPassengers();
-                                  target.discard();
-                                  continue;
-                              }
-
-                              float pullP = Mth.clamp((elapsed - 700L) / 1100.0F, 0.0F, 1.0F);
-                              float smooth = pullP * pullP * (3.0F - 2.0F * pullP);
-
-                              Vec3 startCenter = td.startPos.add(0.0D, td.height * 0.5D, 0.0D);
-                              Vec3 curCenter = startCenter.lerp(chestPos, smooth);
-                              Vec3 feetPos = curCenter.subtract(0.0D, td.height * 0.5D, 0.0D);
-
-                              target.setNoGravity(true);
-                              if (target instanceof Mob mob) {
-                                  mob.setNoAi(true);
-                              }
-                              target.setPos(feetPos.x, feetPos.y, feetPos.z);
-                              target.setDeltaMovement(Vec3.ZERO);
-                              target.fallDistance = 0.0F;
-
-                              ChestDevourState.TargetVisual tv = new ChestDevourState.TargetVisual();
-                              tv.entityId = td.entityId;
-                              tv.currentPos = target.position();
-                              tv.height = td.height;
-                              tv.swallowed = false;
-                              visual.targets.add(tv);
+                          if (player.tickCount % 2 == 0) {
+                              ServerLevel levelObj = player.serverLevel();
+                              DustParticleOptions particle = gateSteamParticle(level);
+                              levelObj.sendParticles(particle, player.getX(), player.getY() + 1.0, player.getZ(),
+                                  4, 0.3, 0.5, 0.3, 0.05);
                           }
                       }
 
-                      ChestDevourState.current = visual;
-                      break;
-                  }
-
-                  if (SESSIONS.isEmpty()) {
-                      ChestDevourState.current = null;
-                  }
-              }
-
-              private static void unfreezeAll(MinecraftServer server, Session session) {
-                  for (TargetData td : session.targets) {
-                      if (td.swallowed) continue;
-                      for (ServerLevel level : server.getAllLevels()) {
-                          var e = level.getEntity(td.entityId);
-                          if (e instanceof LivingEntity target) {
-                              target.setNoGravity(false);
-                              if (target instanceof Mob mob) {
-                                  mob.setNoAi(false);
-                              }
-                              break;
+                      if (ELEPHANT_STAGE.containsKey(uuid)) {
+                          if (level < 8) {
+                              ELEPHANT_STAGE.remove(uuid);
+                              ELEPHANT_TICKS.remove(uuid);
+                          } else {
+                              tickEveningElephant(player);
                           }
                       }
                   }
@@ -407,10 +912,10 @@ jobs:
           }
           EOF
 
-          cat > src/main/java/com/example/puredevour/client/KeyBindings.java << 'EOF'
-          package com.example.puredevour.client;
+          cat > src/main/java/com/example/eightgates/client/KeyBindings.java << 'EOF'
+          package com.example.eightgates.client;
 
-          import com.example.puredevour.PureDevourMod;
+          import com.example.eightgates.EightGatesMod;
           import com.mojang.blaze3d.platform.InputConstants;
           import net.minecraft.client.KeyMapping;
           import net.neoforged.api.distmarker.Dist;
@@ -420,235 +925,286 @@ jobs:
           import org.lwjgl.glfw.GLFW;
 
           public class KeyBindings {
-              public static final KeyMapping DEVOUR = new KeyMapping(
-                  "key.puredevour.devour",
+              public static final KeyMapping TOGGLE = new KeyMapping(
+                  "key.eightgates.toggle",
                   InputConstants.Type.KEYSYM,
-                  GLFW.GLFW_KEY_E,
-                  "key.categories.puredevour"
+                  GLFW.GLFW_KEY_G,
+                  "key.categories.eightgates"
               );
 
-              @EventBusSubscriber(modid = PureDevourMod.MODID, value = Dist.CLIENT)
+              public static final KeyMapping FINISHER = new KeyMapping(
+                  "key.eightgates.finisher",
+                  InputConstants.Type.KEYSYM,
+                  GLFW.GLFW_KEY_R,
+                  "key.categories.eightgates"
+              );
+
+              public static final KeyMapping CLOSE = new KeyMapping(
+                  "key.eightgates.close",
+                  InputConstants.Type.KEYSYM,
+                  GLFW.GLFW_KEY_C,
+                  "key.categories.eightgates"
+              );
+
+              @EventBusSubscriber(modid = EightGatesMod.MODID, value = Dist.CLIENT)
               public static class Register {
                   @SubscribeEvent
                   public static void onRegister(RegisterKeyMappingsEvent event) {
-                      event.register(DEVOUR);
+                      event.register(TOGGLE);
+                      event.register(FINISHER);
+                      event.register(CLOSE);
                   }
               }
           }
           EOF
 
-          cat > src/main/java/com/example/puredevour/client/ClientEvents.java << 'EOF'
-          package com.example.puredevour.client;
+          cat > src/main/java/com/example/eightgates/client/ClientEvents.java << 'EOF'
+          package com.example.eightgates.client;
 
-          import com.example.puredevour.ChestDevourManager;
-          import com.example.puredevour.ChestDevourState;
-          import com.example.puredevour.PureDevourMod;
+          import com.example.eightgates.EightGatesMod;
+          import com.example.eightgates.FinisherAnimState;
+          import com.example.eightgates.GateManager;
           import com.mojang.blaze3d.vertex.PoseStack;
           import com.mojang.math.Axis;
-          import net.minecraft.client.Camera;
           import net.minecraft.client.Minecraft;
-          import net.minecraft.client.renderer.LightTexture;
-          import net.minecraft.client.renderer.MultiBufferSource;import net.minecraft.client.renderer.texture.OverlayTexture;
+          import net.minecraft.client.model.HumanoidModel;
           import net.minecraft.server.level.ServerPlayer;
           import net.minecraft.util.Mth;
-          import net.minecraft.world.entity.player.Player;
-          import net.minecraft.world.level.block.Blocks;
-          import net.minecraft.world.level.block.state.BlockState;
-          import net.minecraft.world.phys.Vec3;
+          import net.minecraft.world.entity.HumanoidArm;
           import net.neoforged.api.distmarker.Dist;
           import net.neoforged.bus.api.SubscribeEvent;
           import net.neoforged.fml.common.EventBusSubscriber;
           import net.neoforged.neoforge.client.event.ClientTickEvent;
-          import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
+          import net.neoforged.neoforge.client.event.RenderHandEvent;
           import net.neoforged.neoforge.client.event.RenderPlayerEvent;
 
+          import java.util.HashMap;
+          import java.util.Map;
           import java.util.UUID;
 
-          @EventBusSubscriber(modid = PureDevourMod.MODID, value = Dist.CLIENT)
+          @EventBusSubscriber(modid = EightGatesMod.MODID, value = Dist.CLIENT)
           public class ClientEvents {
+              private static final Map<UUID, float[]> SAVED_POSE = new HashMap<>();
+
               @SubscribeEvent
               public static void onClientTick(ClientTickEvent.Post event) {
                   Minecraft mc = Minecraft.getInstance();
                   if (mc.player == null || mc.screen != null) return;
                   if (mc.getSingleplayerServer() == null) return;
 
-                  while (KeyBindings.DEVOUR.consumeClick()) {
+                  while (KeyBindings.TOGGLE.consumeClick()) {
                       UUID uuid = mc.player.getUUID();
                       var server = mc.getSingleplayerServer();
                       server.execute(() -> {
                           ServerPlayer sp = server.getPlayerList().getPlayer(uuid);
-                          if (sp != null) ChestDevourManager.castChestDevour(sp);
+                          if (sp != null) GateManager.toggleGate(sp);
+                      });
+                  }
+
+                  while (KeyBindings.FINISHER.consumeClick()) {
+                      UUID uuid = mc.player.getUUID();
+                      var server = mc.getSingleplayerServer();
+                      server.execute(() -> {
+                          ServerPlayer sp = server.getPlayerList().getPlayer(uuid);
+                          if (sp != null) GateManager.castFinisher(sp);
+                      });
+                  }
+
+                  while (KeyBindings.CLOSE.consumeClick()) {
+                      UUID uuid = mc.player.getUUID();
+                      var server = mc.getSingleplayerServer();
+                      server.execute(() -> {
+                          ServerPlayer sp = server.getPlayerList().getPlayer(uuid);
+                          if (sp != null) GateManager.closeCurrentGates(sp);
                       });
                   }
               }
 
               @SubscribeEvent
-              public static void onRenderPlayerPost(RenderPlayerEvent.Post event) {
-                  var player = event.getEntity();
-                  var visual = ChestDevourState.current;
-                  if (visual == null || !player.getUUID().equals(visual.playerId)) return;
-                  float open = visual.chestOpen;
-                  if (open <= 0.01F) return;
+              public static void onRenderPlayerPre(RenderPlayerEvent.Pre event) {
+                  var anim = FinisherAnimState.get(event.getEntity().getUUID());
+                  if (anim == null) return;
 
-                  PoseStack pose = event.getPoseStack();
-                  var buffer = Minecraft.getInstance().renderBuffers().bufferSource();
-                  int light = LightTexture.FULL_BRIGHT;
-
-                  pose.pushPose();
-                  pose.mulPose(Axis.YP.rotationDegrees(-player.getYRot()));
-                  pose.translate(0.0D, 1.15D, 0.14D);
-
-                  BlockState fleshState = Blocks.CRIMSON_HYPHAE.defaultBlockState();
-                  BlockState innerFlesh = Blocks.NETHER_WART_BLOCK.defaultBlockState();
-                  BlockState coreState = Blocks.MAGMA_BLOCK.defaultBlockState();
-                  BlockState toothState = Blocks.QUARTZ_BLOCK.defaultBlockState();
-
-                  pose.pushPose();
-                  pose.scale(0.26F * open, 0.36F * open, 0.07F);
-                  pose.translate(-0.5D, -0.5D, -0.5D);
-                  Minecraft.getInstance().getBlockRenderer().renderSingleBlock(fleshState, pose, buffer, light, OverlayTexture.NO_OVERLAY);
-                  pose.popPose();
-
-                  pose.pushPose();
-                  pose.translate(0.0D, 0.0D, 0.02D);
-                  pose.scale(0.20F * open, 0.28F * open, 0.08F);
-                  pose.translate(-0.5D, -0.5D, -0.5D);
-                  Minecraft.getInstance().getBlockRenderer().renderSingleBlock(innerFlesh, pose, buffer, light, OverlayTexture.NO_OVERLAY);
-                  pose.popPose();
-
-                  pose.pushPose();
-                  pose.translate(0.0D, 0.0D, 0.035D);
-                  pose.scale(0.10F * open, 0.16F * open, 0.09F);
-                  pose.translate(-0.5D, -0.5D, -0.5D);
-                  Minecraft.getInstance().getBlockRenderer().renderSingleBlock(coreState, pose, buffer, light, OverlayTexture.NO_OVERLAY);
-                  pose.popPose();
-
-                  float toothScale = Math.max(0.01F, open);
-                  for (int i = -2; i <= 2; i++) {
-                      float tx = i * 0.055F * toothScale;
-                      float topY = 0.13F * toothScale;
-                      float botY = -0.13F * toothScale;
-                      float toothW = 0.04F * toothScale;
-                      float toothH = 0.11F * toothScale;
-
-                      pose.pushPose();
-                      pose.translate(tx, topY, 0.07D);
-                      pose.mulPose(Axis.XP.rotationDegrees(180.0F));
-                      pose.scale(toothW, toothH, toothW);
-                      pose.translate(-0.5D, -0.5D, -0.5D);
-                      Minecraft.getInstance().getBlockRenderer().renderSingleBlock(toothState, pose, buffer, light, OverlayTexture.NO_OVERLAY);
-                      pose.popPose();
-
-                      pose.pushPose();
-                      pose.translate(tx, botY, 0.07D);
-                      pose.scale(toothW, toothH, toothW);
-                      pose.translate(-0.5D, -0.5D, -0.5D);
-                      Minecraft.getInstance().getBlockRenderer().renderSingleBlock(toothState, pose, buffer, light, OverlayTexture.NO_OVERLAY);
-                      pose.popPose();
-                  }
-
-                  pose.popPose();
-                  if (buffer instanceof MultiBufferSource.BufferSource bs) {
-                      bs.endBatch();
+                  var model = event.getRenderer().getModel();
+                  if (model instanceof HumanoidModel<?> humanoid) {
+                      SAVED_POSE.put(event.getEntity().getUUID(), new float[]{
+                          humanoid.rightArm.xRot, humanoid.rightArm.yRot, humanoid.rightArm.zRot,
+                          humanoid.leftArm.xRot, humanoid.leftArm.yRot, humanoid.leftArm.zRot,
+                          humanoid.rightLeg.xRot, humanoid.rightLeg.yRot, humanoid.rightLeg.zRot,
+                          humanoid.leftLeg.xRot, humanoid.leftLeg.yRot, humanoid.leftLeg.zRot,
+                          humanoid.body.xRot, humanoid.body.yRot,
+                          humanoid.head.xRot, humanoid.head.yRot
+                      });
+                      applyPose(humanoid, anim);
                   }
               }
 
               @SubscribeEvent
-              public static void onRenderLevelStage(RenderLevelStageEvent event) {
-                  if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS) return;
-
-                  Minecraft mc = Minecraft.getInstance();
-                  if (mc.player == null || mc.level == null) return;
-
-                  var visual = ChestDevourState.current;
-                  if (visual == null || visual.tentacleExtend <= 0.01F || visual.targets.isEmpty()) return;
-
-                  Player player = mc.level.getPlayerByUUID(visual.playerId);
-                  if (player == null) return;
-
-                  Camera camera = event.getCamera();
-                  Vec3 camPos = camera.getPosition();
-                  PoseStack pose = event.getPoseStack();
-                  MultiBufferSource buffer = mc.renderBuffers().bufferSource();
-                  int light = LightTexture.FULL_BRIGHT;
-
-                  Vec3 look = player.getLookAngle();
-                  Vec3 horizontal = new Vec3(look.x, 0.0D, look.z);
-                  if (horizontal.lengthSqr() < 1.0E-4D) {
-                      horizontal = new Vec3(0.0D, 0.0D, 1.0D);
-                  } else {
-                      horizontal = horizontal.normalize();
+              public static void onRenderPlayerPost(RenderPlayerEvent.Post event) {
+                  float[] saved = SAVED_POSE.remove(event.getEntity().getUUID());
+                  if (saved == null) return;
+                  var model = event.getRenderer().getModel();
+                  if (model instanceof HumanoidModel<?> humanoid) {
+                      humanoid.rightArm.xRot = saved[0];
+                      humanoid.rightArm.yRot = saved[1];
+                      humanoid.rightArm.zRot = saved[2];
+                      humanoid.leftArm.xRot = saved[3];
+                      humanoid.leftArm.yRot = saved[4];
+                      humanoid.leftArm.zRot = saved[5];
+                      humanoid.rightLeg.xRot = saved[6];
+                      humanoid.rightLeg.yRot = saved[7];
+                      humanoid.rightLeg.zRot = saved[8];
+                      humanoid.leftLeg.xRot = saved[9];
+                      humanoid.leftLeg.yRot = saved[10];
+                      humanoid.leftLeg.zRot = saved[11];
+                      humanoid.body.xRot = saved[12];
+                      humanoid.body.yRot = saved[13];
+                      humanoid.head.xRot = saved[14];
+                      humanoid.head.yRot = saved[15];
                   }
-                  Vec3 chestStart = player.position().add(0.0D, 1.15D, 0.0D).add(horizontal.scale(0.22D));
+              }
 
-                  BlockState tentacleA = Blocks.NETHER_WART_BLOCK.defaultBlockState();
-                  BlockState tentacleB = Blocks.CRIMSON_HYPHAE.defaultBlockState();
-                  BlockState tentacleTip = Blocks.REDSTONE_BLOCK.defaultBlockState();
-                  BlockState sucker = Blocks.BONE_BLOCK.defaultBlockState();
+              private static void applyPose(HumanoidModel<?> model, FinisherAnimState.AnimData anim) {
+                  long elapsed = System.currentTimeMillis() - anim.startTime;
+                  float p = Mth.clamp(elapsed / (float) anim.durationMs, 0.0F, 1.0F);
 
-                  float time = (System.currentTimeMillis() % 100000L) / 1000.0F;
+                  model.body.xRot = 0.0F;
+                  model.body.yRot = 0.0F;
+                  model.head.xRot = 0.0F;
+                  model.head.yRot = 0.0F;
+                  model.rightLeg.xRot = 0.0F;
+                  model.leftLeg.xRot = 0.0F;
 
-                  for (int idx = 0; idx < visual.targets.size(); idx++) {
-                      var tv = visual.targets.get(idx);
-                      Vec3 targetPos = tv.currentPos.add(0.0D, tv.height * 0.5D, 0.0D);
-                      Vec3 endPos = chestStart.lerp(targetPos, visual.tentacleExtend);
-
-                      double dist = chestStart.distanceTo(endPos);
-                      if (dist < 0.15D) continue;
-
-                      Vec3 dir = endPos.subtract(chestStart).normalize();
-                      Vec3 up = Math.abs(dir.y) > 0.95D ? new Vec3(1.0D, 0.0D, 0.0D) : new Vec3(0.0D, 1.0D, 0.0D);
-                      Vec3 side = dir.cross(up).normalize();
-                      Vec3 perp = side.cross(dir).normalize();
-
-                      int segments = Mth.clamp((int)(dist * 2.4D), 6, 18);
-                      double phase = idx * 1.37D;
-
-                      for (int i = 0; i < segments; i++) {
-                          double u = (i + 0.5D) / segments;
-                          Vec3 base = chestStart.lerp(endPos, u);
-                          double waveAmp = 0.22D * Math.sin(u * Math.PI);
-                          double wave1 = Math.sin(u * Math.PI * 3.0D + time * 6.0D + phase) * waveAmp;
-                          double wave2 = Math.cos(u * Math.PI * 2.5D - time * 4.0D + phase) * waveAmp * 0.6D;
-                          Vec3 pos = base.add(side.scale(wave1)).add(perp.scale(wave2));
-
-                          float thickness = (float) Mth.lerp(u, 0.24D, 0.09D);
-                          float length = (float) Math.max(0.22D, dist / segments * 1.15D);
-
-                          pose.pushPose();
-                          pose.translate(pos.x - camPos.x, pos.y - camPos.y, pos.z - camPos.z);
-
-                          float yaw = (float) Math.toDegrees(Math.atan2(-dir.x, dir.z));
-                          float pitch = (float) Math.toDegrees(-Math.asin(dir.y));
-                          pose.mulPose(Axis.YP.rotationDegrees(yaw));
-                          pose.mulPose(Axis.XP.rotationDegrees(pitch));
-
-                          pose.scale(thickness, thickness, length);
-                          pose.translate(-0.5D, -0.5D, -0.5D);
-
-                          BlockState state = (i % 3 == 1) ? tentacleB : tentacleA;
-                          if (i == segments - 1) state = tentacleTip;
-
-                          mc.getBlockRenderer().renderSingleBlock(state, pose, buffer, light, OverlayTexture.NO_OVERLAY);
-                          pose.popPose();
-
-                          if (i % 4 == 2 && i < segments - 1) {
-                              pose.pushPose();
-                              pose.translate(pos.x - camPos.x, pos.y - camPos.y, pos.z - camPos.z);
-                              pose.mulPose(Axis.YP.rotationDegrees(yaw));
-                              pose.mulPose(Axis.XP.rotationDegrees(pitch));
-                              pose.translate(0.0D, thickness * 0.45D, 0.0D);
-                              float s = thickness * 0.45F;
-                              pose.scale(s, s, s);
-                              pose.translate(-0.5D, -0.5D, -0.5D);
-                              mc.getBlockRenderer().renderSingleBlock(sucker, pose, buffer, light, OverlayTexture.NO_OVERLAY);
-                              pose.popPose();
-                          }
+                  if (anim.type == 0) {
+                      float spin = elapsed * 0.06F;
+                      model.rightArm.xRot = -1.6F;
+                      model.rightArm.yRot = -0.35F + (float)Math.sin(spin) * 0.2F;
+                      model.leftArm.xRot = -1.6F;
+                      model.leftArm.yRot = 0.35F - (float)Math.sin(spin) * 0.2F;
+                      model.body.yRot = (float)Math.sin(spin) * 0.4F;
+                      model.body.xRot = 0.35F * Mth.sin(p * (float)Math.PI);
+                  } else if (anim.type == 1) {
+                      float wave = (float) Math.sin(elapsed * 0.04);
+                      model.rightArm.xRot = -1.45F + wave * 0.35F;
+                      model.rightArm.yRot = -0.15F + wave * 0.25F;
+                      model.rightArm.zRot = 0.1F;
+                      model.leftArm.xRot = -1.45F - wave * 0.35F;
+                      model.leftArm.yRot = 0.15F - wave * 0.25F;
+                      model.leftArm.zRot = -0.1F;
+                      model.body.yRot = wave * 0.18F;
+                      model.body.xRot = 0.08F;
+                  } else if (anim.type == 2) {
+                      if (p < 0.35F) {
+                          float c = p / 0.35F;
+                          model.rightArm.xRot = Mth.lerp(c, -0.3F, 0.35F);
+                          model.rightArm.yRot = -0.45F * c;
+                          model.leftArm.xRot = Mth.lerp(c, -0.3F, 0.35F);
+                          model.leftArm.yRot = 0.45F * c;
+                          model.body.xRot = -0.1F * c;
+                      } else {
+                          float push = (p - 0.35F) / 0.65F;
+                          float ease = 1.0F - (1.0F - push) * (1.0F - push);
+                          float tremor = (float) Math.sin(elapsed * 0.08) * 0.02F * (1.0F - push);
+                          model.rightArm.xRot = Mth.lerp(ease, 0.35F, -1.55F) + tremor;
+                          model.rightArm.yRot = Mth.lerp(ease, -0.45F, -0.12F);
+                          model.rightArm.zRot = 0.12F;
+                          model.leftArm.xRot = Mth.lerp(ease, 0.35F, -1.55F) - tremor;
+                          model.leftArm.yRot = Mth.lerp(ease, 0.45F, 0.12F);
+                          model.leftArm.zRot = -0.12F;
+                          model.body.xRot = 0.22F * ease;
+                          model.head.xRot = -0.12F * ease;
                       }
+                  } else if (anim.type == 3) {
+                      float phase = (elapsed % 500L) / 500.0F;
+                      if (phase < 0.38F) {
+                          float charge = phase / 0.38F;
+                          model.rightArm.xRot = Mth.lerp(charge, -0.2F, 0.45F);
+                          model.rightArm.yRot = -0.65F * charge;
+                          model.rightArm.zRot = -0.2F;
+                          model.body.yRot = -0.3F * charge;
+                          model.body.xRot = 0.08F;
+                      } else {
+                          float punch = (phase - 0.38F) / 0.62F;
+                          float ease = 1.0F - (1.0F - punch) * (1.0F - punch);
+                          model.rightArm.xRot = Mth.lerp(ease, 0.45F, -1.65F);
+                          model.rightArm.yRot = Mth.lerp(ease, -0.65F, 0.15F);
+                          model.rightArm.zRot = 0.0F;
+                          model.leftArm.xRot = -0.65F;
+                          model.leftArm.yRot = 0.55F;
+                          model.body.yRot = Mth.lerp(ease, -0.3F, 0.25F);
+                          model.body.xRot = 0.18F * ease;
+                      }
+                  } else if (anim.type == 4) {
+                      if (p < 0.22F) {
+                          float c = p / 0.22F;
+                          model.body.xRot = 0.45F * c;
+                          model.rightLeg.xRot = 0.4F * c;
+                          model.leftLeg.xRot = -0.3F * c;
+                          model.rightArm.xRot = 0.5F * c;
+                          model.leftArm.xRot = 0.5F * c;
+                          model.head.xRot = -0.2F * c;
+                      } else {
+                          float s = (p - 0.22F) / 0.78F;
+                          float thrust = 1.0F - (1.0F - s) * (1.0F - s);
+                          model.body.xRot = Mth.lerp(thrust, 0.45F, 1.32F);
+                          model.rightLeg.xRot = Mth.lerp(thrust, 0.4F, -1.55F);
+                          model.leftLeg.xRot = Mth.lerp(thrust, -0.3F, 0.35F);
+                          model.rightArm.xRot = Mth.lerp(thrust, 0.5F, 0.85F);
+                          model.rightArm.yRot = 0.25F;
+                          model.leftArm.xRot = Mth.lerp(thrust, 0.5F, 0.85F);
+                          model.leftArm.yRot = -0.25F;
+                          model.head.xRot = -0.75F;
+                      }
+                  } else if (anim.type == 5) {
+                      float spin = elapsed * 0.08F;
+                      model.rightArm.xRot = -1.5F + (float)Math.cos(spin) * 0.5F;
+                      model.leftArm.xRot = -1.5F - (float)Math.cos(spin) * 0.5F;
+                      model.rightArm.yRot = (float)Math.sin(spin) * 0.5F;
+                      model.leftArm.yRot = -(float)Math.sin(spin) * 0.5F;
+                      model.body.yRot = spin;
+                      model.body.xRot = 0.25F * Mth.sin(p * (float)Math.PI);
                   }
+              }
 
-                  if (buffer instanceof MultiBufferSource.BufferSource bs) {
-                      bs.endBatch();
+              @SubscribeEvent
+              public static void onRenderHand(RenderHandEvent event) {
+                  Minecraft mc = Minecraft.getInstance();
+                  if (mc.player == null) return;
+                  var anim = FinisherAnimState.get(mc.player.getUUID());
+                  if (anim == null) return;
+
+                  long elapsed = System.currentTimeMillis() - anim.startTime;
+                  float p = Mth.clamp(elapsed / (float) anim.durationMs, 0.0F, 1.0F);
+                  PoseStack pose = event.getPoseStack();
+
+                  if (anim.type == 0 || anim.type == 5) {
+                      pose.translate(0.0D, 0.15D, -0.25D);
+                      pose.mulPose(Axis.XP.rotationDegrees(-55.0F));
+                  } else if (anim.type == 1) {
+                      float wave = (float) Math.sin(elapsed * 0.04);
+                      float dir = event.getHand() == HumanoidArm.RIGHT ? 1.0F : -1.0F;
+                      pose.translate(dir * wave * 0.12F, -0.05F + Math.abs(wave) * 0.06F, -0.12F - Math.abs(wave) * 0.18F);
+                      pose.mulPose(Axis.XP.rotationDegrees(-25.0F + wave * 20.0F));
+                  } else if (anim.type == 2) {
+                      float dir = event.getHand() == HumanoidArm.RIGHT ? -1.0F : 1.0F;
+                      if (p < 0.35F) {
+                          pose.translate(dir * 0.06F, -0.05F, 0.12F);
+                      } else {
+                          float push = (p - 0.35F) / 0.65F;
+                          float ease = 1.0F - (1.0F - push) * (1.0F - push);
+                          pose.translate(dir * 0.18F * ease, -0.12F, -0.42F * ease);
+                          pose.mulPose(Axis.XP.rotationDegrees(-72.0F * ease));
+          }} else if (anim.type == 3) {
+                      float phase = (elapsed % 500L) / 500.0F;
+                      if (phase < 0.38F) {
+                          pose.translate(0.15F, -0.05F, 0.08F);
+                      } else {
+                          pose.translate(0.0F, -0.1F, -0.35F);
+                          pose.mulPose(Axis.XP.rotationDegrees(-65.0F));
+                      }
+                  } else if (anim.type == 4) {
+                      pose.translate(0.0D, -0.35D, 0.15D);
+                      pose.mulPose(Axis.XP.rotationDegrees(-25.0F));
                   }
               }
           }
@@ -660,19 +1216,19 @@ jobs:
           license="MIT"
 
           [[mods]]
-          modId="puredevour"
+          modId="eightgates"
           version="1.0.0"
-          displayName="Pure Devour"
-          description='''胸口裂开伸出触手，扇形抓取并吞噬最多10个生物。每个恢复1个鸡腿，溢出转饱和度再转生命。'''
+          displayName="Eight Gates"
+          description='''八门遁甲完整版：夜凯当前血量低于或等于最大生命值90%直接死亡，高于90%则扣除最大生命值90%。'''
 
-          [[dependencies.puredevour]]
+          [[dependencies.eightgates]]
           modId="neoforge"
           type="required"
           versionRange="[21.1.0,)"
           ordering="NONE"
           side="BOTH"
 
-          [[dependencies.puredevour]]
+          [[dependencies.eightgates]]
           modId="minecraft"
           type="required"
           versionRange="[1.21.1,1.22)"
@@ -683,23 +1239,38 @@ jobs:
           cat > src/main/resources/pack.mcmeta << 'EOF'
           {
             "pack": {
-              "description": "puredevour resources",
+              "description": "eightgates resources",
               "pack_format": 34
             }
           }
           EOF
 
-          cat > src/main/resources/assets/puredevour/lang/zh_cn.json << 'EOF'
+          cat > src/main/resources/assets/eightgates/lang/zh_cn.json << 'EOF'
           {
-            "key.puredevour.devour": "胸口触手吞噬（前方10格）",
-            "key.categories.puredevour": "纯吞噬模组"
+            "key.eightgates.toggle": "八门遁甲·开下一门",
+            "key.eightgates.finisher": "八门遁甲·终结技",
+            "key.eightgates.close": "八门遁甲·关闭当前门",
+            "key.categories.eightgates": "八门遁甲",
+            "item.eightgates.dumbbell": "哑铃"
           }
           EOF
 
-          cat > src/main/resources/assets/puredevour/lang/en_us.json << 'EOF'
+          cat > src/main/resources/assets/eightgates/lang/en_us.json << 'EOF'
           {
-            "key.puredevour.devour": "Chest Tentacle Devour (10 blocks)",
-            "key.categories.puredevour": "Pure Devour"
+            "key.eightgates.toggle": "Eight Gates Open Next",
+            "key.eightgates.finisher": "Eight Gates Finisher",
+            "key.eightgates.close": "Eight Gates Close Current",
+            "key.categories.eightgates": "Eight Gates",
+            "item.eightgates.dumbbell": "Dumbbell"
+          }
+          EOF
+
+          cat > src/main/resources/assets/eightgates/models/item/dumbbell.json << 'EOF'
+          {
+            "parent": "minecraft:item/handheld",
+            "textures": {
+              "layer0": "minecraft:item/iron_ingot"
+            }
           }
           EOF
 
@@ -708,5 +1279,5 @@ jobs:
       - name: Upload JAR
         uses: actions/upload-artifact@v4
         with:
-          name: puredevour-jar
-          path: puredevour/build/libs/*.jar
+          name: eightgates-jar
+          path: eightgates/build/libs/*.jar
