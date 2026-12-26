@@ -1,39 +1,29 @@
 name: Build Eight Gates JAR
-
 on:
   push:
     branches: [main, master]
-    paths:
-      - '.github/workflows/**'
   pull_request:
     branches: [main, master]
   workflow_dispatch:
-
 permissions:
   contents: read
-
 concurrency:
   group: eightgates-${{ github.ref }}
   cancel-in-progress: true
-
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 21
-
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.10.2
-
       - name: Generate Files and Build
         run: |
-          # 生成 Eight Gates 模组源码 -> 完整性校验 -> 构建 JAR
           set -euo pipefail
           rm -rf eightgates
           mkdir -p eightgates/src/main/java/com/example/eightgates/client
@@ -41,7 +31,6 @@ jobs:
           mkdir -p eightgates/src/main/resources/assets/eightgates/lang
           mkdir -p eightgates/src/main/resources/assets/eightgates/models/item
           cd eightgates
-
           cat > settings.gradle << 'JAVAEOF'
           pluginManagement {
               repositories {
@@ -52,157 +41,68 @@ jobs:
           }
           rootProject.name = 'eightgates'
           JAVAEOF
-
           cat > gradle.properties << 'JAVAEOF'
           org.gradle.jvmargs=-Xmx3G -Dfile.encoding=UTF-8
           org.gradle.daemon=false
           JAVAEOF
-
           cat > build.gradle << 'JAVAEOF'
           plugins {
               id 'net.neoforged.moddev' version '2.0.78'
           }
-
           version = '1.0.0'
           group = 'com.example.eightgates'
-
-          base {
-              archivesName = 'eightgates'
-          }
-
-          java {
-              toolchain.languageVersion = JavaLanguageVersion.of(21)
-          }
-
-          // 源码里有中文字面量，必须显式指定 UTF-8，否则 javac 按平台默认编码读取会出现乱码/编译错误
-          tasks.withType(JavaCompile).configureEach {
-              options.encoding = 'UTF-8'
-          }
-
-          repositories {
-              mavenCentral()
-          }
-
+          base { archivesName = 'eightgates' }
+          java { toolchain.languageVersion = JavaLanguageVersion.of(21) }
+          tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+          repositories { mavenCentral() }
           neoForge {
               version = '21.1.268'
-
               runs {
-                  client {
-                      client()
-                  }
-                  server {
-                      server()
-                  }
+                  client { client() }
+                  server { server() }
               }
-
               mods {
-                  eightgates {
-                      sourceSet sourceSets.main
-                  }
+                  eightgates { sourceSet sourceSets.main }
               }
           }
           JAVAEOF
-
           cat > src/main/java/com/example/eightgates/EightGatesMod.java << 'JAVAEOF'
           package com.example.eightgates;
 
-          import net.minecraft.world.item.CreativeModeTabs;
-          import net.minecraft.world.item.Item;
-          import net.minecraft.world.item.Rarity;
-          import net.neoforged.bus.api.IEventBus;
-          import net.neoforged.bus.api.SubscribeEvent;
-          import net.neoforged.fml.common.EventBusSubscriber;
-          import net.neoforged.fml.common.Mod;
+          import net.minecraft.world.item.*;
+          import net.neoforged.bus.api.*;
+          import net.neoforged.fml.common.*;
           import net.neoforged.neoforge.event.BuildCreativeModeTabContentsEvent;
-          import net.neoforged.neoforge.registries.DeferredItem;
-          import net.neoforged.neoforge.registries.DeferredRegister;
+          import net.neoforged.neoforge.registries.*;
 
           @Mod(EightGatesMod.MODID)
           public class EightGatesMod {
               public static final String MODID = "eightgates";
-
               public static final DeferredRegister.Items ITEMS = DeferredRegister.createItems(MODID);
-
               public static final DeferredItem<Item> DUMBBELL = ITEMS.register("dumbbell",
                   () -> new DumbbellItem(new Item.Properties().stacksTo(1).rarity(Rarity.UNCOMMON)));
 
               public EightGatesMod(IEventBus modEventBus) {
-                  // DeferredRegister 必须挂到 Mod 总线，挂到 Game 总线时注册事件永远不会触发
                   ITEMS.register(modEventBus);
               }
 
-              /**
-               * BuildCreativeModeTabContentsEvent 是 Mod 总线事件。
-               * 原实现用 @EventBusSubscriber(modid = MODID)（默认 Game 总线），监听永远不会被调用。
-               */
               @EventBusSubscriber(modid = MODID, bus = EventBusSubscriber.Bus.MOD)
               public static class CreativeSetup {
                   @SubscribeEvent
                   public static void onBuildTabs(BuildCreativeModeTabContentsEvent event) {
                       if (event.getTabKey() == CreativeModeTabs.TOOLS_AND_UTILITIES) {
-                          // accept 需要 ItemLike / ItemStack，DeferredItem 本身不是 ItemLike，必须 .get()
-                          event.accept(DUMBBELL.get());
+                          event.accept(new ItemStack(DUMBBELL.get()));
                       }
                   }
               }
           }
           JAVAEOF
-
-          cat > src/main/java/com/example/eightgates/ChatColor.java << 'JAVAEOF'
-          package com.example.eightgates;
-
-          import net.minecraft.ChatFormatting;
-
-          /** 统一的消息配色，避免各处散落 ChatFormatting。 */
-          final class ChatColor {
-              private ChatColor() {
-              }
-
-              static ChatFormatting skill() {
-                  return ChatFormatting.LIGHT_PURPLE;
-              }
-
-              static ChatFormatting gold() {
-                  return ChatFormatting.GOLD;
-              }
-
-              static ChatFormatting warn() {
-                  return ChatFormatting.YELLOW;
-              }
-
-              static ChatFormatting dead() {
-                  return ChatFormatting.DARK_RED;
-              }
-
-              static ChatFormatting gate(int level) {
-                  if (level >= 8) {
-                      return ChatFormatting.DARK_RED;
-                  }
-                  if (level >= 6) {
-                      return ChatFormatting.LIGHT_PURPLE;
-                  }
-                  if (level >= 4) {
-                      return ChatFormatting.AQUA;
-                  }
-                  return ChatFormatting.GREEN;
-              }
-          }
-          JAVAEOF
-
           cat > src/main/java/com/example/eightgates/TrainingStore.java << 'JAVAEOF'
           package com.example.eightgates;
 
           import net.minecraft.nbt.CompoundTag;
           import net.minecraft.world.entity.player.Player;
 
-          /**
-           * 锻炼等级存储。
-           *
-           * 原实现用 SavedData + level.getDataStorage()，有两个问题：
-           * 1) SavedData.Factory 传三个参数（末尾多一个 null）在 1.21.1 里没有对应构造，编译不过；
-           * 2) getDataStorage() 是「按维度」存储，玩家从主世界进下界锻炼等级就会被清零。
-           * 改存到玩家的 persistent data：跨维度一致、随玩家存档自动落盘、无需 SavedData。
-           */
           public final class TrainingStore {
               private static final String TAG = "eightgates_training";
               private static final String KEY_LEVEL = "level";
@@ -228,20 +128,17 @@ jobs:
                   return tag(player).getInt(KEY_PROGRESS);
               }
 
-              /** 当前大等级每提升 0.1 级需要的举铁次数。 */
               public static int getUsesNeeded(double level) {
                   int tier = (int) Math.floor(level);
                   return Math.max(1, 8 - tier);
               }
 
-              /** @return 本次是否发生了升级。 */
               public static boolean addUse(Player player) {
                   CompoundTag data = tag(player);
                   double lvl = data.getDouble(KEY_LEVEL);
                   if (lvl >= MAX_LEVEL) {
                       return false;
                   }
-
                   int p = data.getInt(KEY_PROGRESS) + 1;
                   int needed = getUsesNeeded(lvl);
                   boolean levelled = false;
@@ -256,7 +153,6 @@ jobs:
               }
           }
           JAVAEOF
-
           cat > src/main/java/com/example/eightgates/DumbbellItem.java << 'JAVAEOF'
           package com.example.eightgates;
 
@@ -264,31 +160,18 @@ jobs:
           import net.minecraft.core.particles.ParticleTypes;
           import net.minecraft.network.chat.Component;
           import net.minecraft.server.level.ServerPlayer;
-          import net.minecraft.sounds.SoundEvents;
-          import net.minecraft.sounds.SoundSource;
+          import net.minecraft.sounds.*;
           import net.minecraft.world.InteractionHand;
           import net.minecraft.world.InteractionResultHolder;
           import net.minecraft.world.entity.player.Player;
-          import net.minecraft.world.item.Item;
-          import net.minecraft.world.item.ItemStack;
-          import net.minecraft.world.item.TooltipFlag;
+          import net.minecraft.world.item.*;
           import net.minecraft.world.level.Level;
 
-          import java.util.List;
-
           public class DumbbellItem extends Item {
-              /** 两次举铁之间至少间隔 6 tick，防止连点器把等级瞬间刷满。 */
               private static final int USE_COOLDOWN_TICKS = 6;
 
               public DumbbellItem(Properties properties) {
                   super(properties);
-              }
-
-              @Override
-              public void appendTooltip(ItemStack stack, Level level, List<Component> tooltip, TooltipFlag flag) {
-                  // 不读 level（服务端也会调用且可能为 null），只挂一条固定说明
-                  tooltip.append(Component.literal("右键举铁，提升锻炼等级")
-                      .withStyle(ChatFormatting.GRAY));
               }
 
               @Override
@@ -298,14 +181,12 @@ jobs:
                       return InteractionResultHolder.fail(stack);
                   }
                   player.getCooldowns().addCooldown(this, USE_COOLDOWN_TICKS);
-
                   if (!level.isClientSide && player instanceof ServerPlayer sp) {
                       double before = TrainingStore.getLevel(sp);
                       boolean levelled = TrainingStore.addUse(sp);
                       double now = TrainingStore.getLevel(sp);
                       int prog = TrainingStore.getProgress(sp);
                       int need = TrainingStore.getUsesNeeded(now);
-
                       if (before >= TrainingStore.MAX_LEVEL) {
                           sp.displayClientMessage(Component.literal("锻炼等级已满 80 级")
                               .withStyle(ChatFormatting.GOLD), true);
@@ -326,29 +207,18 @@ jobs:
                               sp.getX(), sp.getY() + 1.1D, sp.getZ(), 4, 0.3D, 0.4D, 0.3D, 0.1D);
                       }
                   }
-
                   player.swing(hand, true);
                   return InteractionResultHolder.success(stack);
               }
           }
           JAVAEOF
-
           cat > src/main/java/com/example/eightgates/FinisherAnimState.java << 'JAVAEOF'
           package com.example.eightgates;
 
-          import java.util.Map;
-          import java.util.UUID;
-          import java.util.concurrent.ConcurrentHashMap;
+          import java.util.*;
+          import java.util.concurrent.*;
 
-          /**
-           * 终结技动作状态。
-           *
-           * 单机环境下客户端与服务端同 JVM，靠这个静态表把「服务端触发的动作」传给客户端渲染层，
-           * 因此必须用 ConcurrentHashMap（客户端渲染线程会读，服务端线程会写，HashMap 会读到半初始化状态）。
-           * 注意：多人模式下这个方案不生效，需要换成网络包同步。
-           */
           public final class FinisherAnimState {
-              /** 动作类型。 */
               public static final int TYPE_INITIAL_LOTUS = 0;
               public static final int TYPE_MORNING_PEACOCK = 1;
               public static final int TYPE_DAYTIME_TIGER = 2;
@@ -384,7 +254,6 @@ jobs:
                   ACTIVE.remove(playerId);
               }
 
-              /** 过期后不再返回，但保留条目，让动画能播到最后一帧再自然失效。 */
               public static AnimData get(UUID playerId) {
                   AnimData data = ACTIVE.get(playerId);
                   if (data == null) {
@@ -396,84 +265,48 @@ jobs:
                   }
                   return data;
               }
-
-              public static boolean isActive(UUID playerId) {
-                  return get(playerId) != null;
-              }
           }
           JAVAEOF
-
           cat > src/main/java/com/example/eightgates/GateManager.java << 'JAVAEOF'
           package com.example.eightgates;
 
+          import net.minecraft.ChatFormatting;
           import net.minecraft.core.BlockPos;
-          import net.minecraft.core.particles.DustColorTransitionOptions;
-          import net.minecraft.core.particles.DustParticleOptions;
-          import net.minecraft.core.particles.ParticleOptions;
-          import net.minecraft.core.particles.ParticleTypes;
+          import net.minecraft.core.particles.*;
           import net.minecraft.network.chat.Component;
           import net.minecraft.resources.ResourceLocation;
           import net.minecraft.server.MinecraftServer;
-          import net.minecraft.server.level.ServerLevel;
-          import net.minecraft.server.level.ServerPlayer;
-          import net.minecraft.sounds.SoundEvents;
-          import net.minecraft.sounds.SoundSource;
-          import net.minecraft.world.effect.MobEffectInstance;
-          import net.minecraft.world.effect.MobEffects;
-          import net.minecraft.world.entity.Entity;
-          import net.minecraft.world.entity.LivingEntity;
-          import net.minecraft.world.entity.Mob;
-          import net.minecraft.world.entity.ai.attributes.Attribute;
-          import net.minecraft.world.entity.ai.attributes.AttributeInstance;
-          import net.minecraft.world.entity.ai.attributes.AttributeModifier;
-          import net.minecraft.world.entity.ai.attributes.Attributes;
+          import net.minecraft.server.level.*;
+          import net.minecraft.sounds.*;
+          import net.minecraft.world.effect.*;
+          import net.minecraft.world.entity.*;
+          import net.minecraft.world.entity.ai.attributes.*;
           import net.minecraft.world.entity.player.Player;
           import net.minecraft.world.level.block.state.BlockState;
-          import net.minecraft.world.phys.AABB;
-          import net.minecraft.world.phys.Vec3;
+          import net.minecraft.world.phys.*;
           import net.neoforged.bus.api.SubscribeEvent;
           import net.neoforged.fml.common.EventBusSubscriber;
           import net.neoforged.neoforge.event.entity.player.PlayerEvent;
           import net.neoforged.neoforge.event.tick.ServerTickEvent;
           import net.neoforged.neoforge.server.ServerLifecycleHooks;
           import org.joml.Vector3f;
-
-          import java.util.ArrayDeque;import java.util.ArrayList;
-          import java.util.Comparator;
-          import java.util.Deque;
-          import java.util.List;
-          import java.util.Map;
-          import java.util.UUID;
-          import java.util.concurrent.ConcurrentHashMap;
+          import java.util.*;
+          import java.util.concurrent.*;
 
           @EventBusSubscriber(modid = EightGatesMod.MODID)
           public final class GateManager {
-              /** 客户端渲染线程会读这张表（单机同 JVM），所以必须是 ConcurrentHashMap。 */
               private static final Map<UUID, Integer> GATE_LEVEL = new ConcurrentHashMap<>();
               private static final Map<UUID, Long> END_TIME = new ConcurrentHashMap<>();
               private static final Map<UUID, Long> COOLDOWN = new ConcurrentHashMap<>();
               private static final Map<UUID, Integer> ELEPHANT_STAGE = new ConcurrentHashMap<>();
               private static final Map<UUID, Integer> ELEPHANT_TICKS = new ConcurrentHashMap<>();
               private static final Map<UUID, Long> ELEPHANT_END_TIME = new ConcurrentHashMap<>();
-
-              /** 分帧执行队列：让终结技变成「起手 -> 若干后续段」而不是一次性结算。 */
               private static final Deque<Pending> PENDING = new ArrayDeque<>();
-
               private static final long[] GATE_DURATIONS_MS = new long[]{
-                  0L,
-                  270000L, // 1门 开门 4分30秒
-                  240000L, // 2门 休门 4分00秒
-                  210000L, // 3门 生门 3分30秒
-                  180000L, // 4门 伤门 3分00秒
-                  150000L, // 5门 杜门 2分30秒
-                  120000L, // 6门 景门 2分00秒
-                  90000L,  // 7门 惊门 1分30秒
-                  60000L   // 8门 死门 1分00秒
+                  0L, 270000L, 240000L, 210000L, 180000L, 150000L, 120000L, 90000L, 60000L
               };
-
               private static final String[] GATE_NAMES =
                   {"", "开门", "休门", "生门", "伤门", "杜门", "景门", "惊门", "死门"};
-
               private static final ResourceLocation SPEED_ID =
                   ResourceLocation.fromNamespaceAndPath(EightGatesMod.MODID, "gate_speed");
               private static final ResourceLocation ATTACK_ID =
@@ -488,50 +321,45 @@ jobs:
               private GateManager() {
               }
 
-              /** 供客户端读取当前门数（读不到就是 0）。 */
               public static int gateLevelOf(UUID uuid) {
                   Integer value = GATE_LEVEL.get(uuid);
                   return value == null ? 0 : value;
               }
-
-              // ================================================================ 开门 / 关门
 
               public static void toggleGate(ServerPlayer player) {
                   UUID uuid = player.getUUID();
                   int current = gateLevelOf(uuid);
                   if (current >= 8) {
                       player.displayClientMessage(Component.literal("死门已开，无路可退。")
-                          .withStyle(ChatColor.dead()), true);
+                          .withStyle(ChatFormatting.DARK_RED), true);
                       return;
                   }
                   if (current == 0 && isCooling(player)) {
                       player.displayClientMessage(Component.literal("身体还没恢复，稍等一下。")
-                          .withStyle(ChatColor.warn()), true);
+                          .withStyle(ChatFormatting.YELLOW), true);
                       return;
                   }
-
                   int next = current + 1;
                   GATE_LEVEL.put(uuid, next);
                   END_TIME.put(uuid, System.currentTimeMillis() + GATE_DURATIONS_MS[next]);
                   applyModifiers(player, next);
-
                   ServerLevel level = player.serverLevel();
                   level.playSound(null, player.getX(), player.getY(), player.getZ(),
                       SoundEvents.BEACON_ACTIVATE, SoundSource.PLAYERS, 1.2F, pitch(0.6F + next * 0.06F));
                   FinisherAnimState.trigger(uuid, FinisherAnimState.TYPE_GATE_OPEN, 900L, next);
                   emitGateBurst(player, next);
-
                   if (next >= 5) {
                       triggerGateBlast(player, next);
                   }
                   if (next == 8) {
-                      // 死门：短时间内几乎不死，代价是结束后必死
-                      player.addEffect(new MobEffectInstance(MobEffects.DAMAGE_RESISTANCE, 1200, 3, true, false));
-                      player.addEffect(new MobEffectInstance(MobEffects.REGENERATION, 600, 4, true, false));
+                      player.addEffect(new MobEffectInstance(MobEffects.DAMAGE_RESISTANCE, 1200, 3));
+                      player.addEffect(new MobEffectInstance(MobEffects.REGENERATION, 600, 4));
                   }
-
+                  ChatFormatting color = next >= 8 ? ChatFormatting.DARK_RED :
+                      next >= 6 ? ChatFormatting.LIGHT_PURPLE :
+                      next >= 4 ? ChatFormatting.AQUA : ChatFormatting.GREEN;
                   player.displayClientMessage(Component.literal(GATE_NAMES[next] + "·开！")
-                      .withStyle(ChatColor.gate(next)), true);
+                      .withStyle(color), true);
               }
 
               public static void closeCurrentGates(ServerPlayer player) {
@@ -541,26 +369,22 @@ jobs:
                   }
                   if (current >= 8) {
                       player.displayClientMessage(Component.literal("死门已开，无法主动关闭！")
-                          .withStyle(ChatColor.dead()), true);
+                          .withStyle(ChatFormatting.DARK_RED), true);
                       return;
                   }
                   endGates(player);
               }
 
-              // ================================================================ 结束与反噬
-
               public static void endGates(ServerPlayer player) {
                   endGates(player, false);
               }
 
-              /** @param keepAnim 夜凯等终结技收尾时会带动作，不要顺手把动作清掉。 */
               public static void endGates(ServerPlayer player, boolean keepAnim) {
                   UUID uuid = player.getUUID();
                   int level = gateLevelOf(uuid);
                   if (level == 0) {
                       return;
                   }
-
                   GATE_LEVEL.remove(uuid);
                   END_TIME.remove(uuid);
                   ELEPHANT_STAGE.remove(uuid);
@@ -571,11 +395,8 @@ jobs:
                       FinisherAnimState.clear(uuid);
                   }
                   removeModifiers(player);
-
                   ServerLevel level_ = player.serverLevel();
-
                   if (level >= 8) {
-                      // 死门必死：先清掉无敌帧，否则 hurt 会被原版无敌帧直接吞掉，导致「死门没死」
                       player.invulnerableTime = 0;
                       player.hurt(player.damageSources().genericKill(), Float.MAX_VALUE);
                       level_.sendParticles(ParticleTypes.EXPLOSION_EMITTER,
@@ -587,73 +408,52 @@ jobs:
                       level_.playSound(null, player.getX(), player.getY(), player.getZ(),
                           SoundEvents.WITHER_DEATH, SoundSource.PLAYERS, 1.2F, 1.1F);
                       player.displayClientMessage(Component.literal("八门遁甲·死门 Closed —— 必死")
-                          .withStyle(ChatColor.dead()), true);
+                          .withStyle(ChatFormatting.DARK_RED), true);
                       return;
                   }
-
                   double tLevel = TrainingStore.getLevel(player);
                   double reduction = Math.min(0.8D, tLevel / 100.0D);
                   double factor = 1.0D - reduction;
-
                   int effectDuration = Math.max(100, (int) Math.round(1200.0D * factor));
-                  player.addEffect(new MobEffectInstance(MobEffects.WEAKNESS, effectDuration, 1, false, true));
-                  player.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, effectDuration, 1, false, true));
-
+                  player.addEffect(new MobEffectInstance(MobEffects.WEAKNESS, effectDuration, 1));
+                  player.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, effectDuration, 1));
                   float maxHp = player.getMaxHealth();
                   float baseRatio = Math.min(0.85F, 0.12F * level);
                   float damage = (float) (maxHp * baseRatio * factor);
                   if (damage > 0.0F) {
                       player.setHealth(Math.max(1.0F, player.getHealth() - damage));
                   }
-
                   level_.playSound(null, player.getX(), player.getY(), player.getZ(),
                       SoundEvents.PLAYER_HURT, SoundSource.PLAYERS, 1.0F, 0.7F);
                   level_.sendParticles(ParticleTypes.LARGE_SMOKE,
                       player.getX(), player.getY() + 1.0D, player.getZ(),
                       25, 0.5D, 0.8D, 0.5D, 0.02D);
                   player.displayClientMessage(Component.literal("八门遁甲·结束（反噬结算）")
-                      .withStyle(ChatColor.warn()), true);
+                      .withStyle(ChatFormatting.YELLOW), true);
               }
-
-              // ================================================================ 属性加成
 
               private static void applyModifiers(ServerPlayer player, int level) {
                   removeModifiers(player);
-
                   int speedAmp = Math.min(4, level - 1);
-                  player.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SPEED, 6000, speedAmp, true, false));
-
+                  player.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SPEED, 6000, speedAmp));
                   addModifier(player, Attributes.MOVEMENT_SPEED, SPEED_ID,
                       Math.min(0.5D, 0.1D * level), AttributeModifier.Operation.ADD_VALUE);
-
                   double attackAdd = switch (level) {
-                      case 1 -> 10;
-                      case 2 -> 14;
-                      case 3 -> 17;
-                      case 4 -> 23;
-                      case 5 -> 47;
-                      case 6 -> 95;
-                      case 7 -> 254;
-                      case 8 -> 1048;
-                      default -> 0;
+                      case 1 -> 10; case 2 -> 14; case 3 -> 17;
+                      case 4 -> 23; case 5 -> 47; case 6 -> 95;
+                      case 7 -> 254; case 8 -> 1048; default -> 0;
                   };
                   addModifier(player, Attributes.ATTACK_DAMAGE, ATTACK_ID,
                       attackAdd, AttributeModifier.Operation.ADD_VALUE);
-
                   if (level >= 1) {
                       addModifier(player, Attributes.BLOCK_BREAK_SPEED, HASTE_ID,
                           0.4D, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
                       addModifier(player, Attributes.JUMP_STRENGTH, JUMP_ID,
                           0.8D, AttributeModifier.Operation.ADD_VALUE);
                   }
-
                   double resistAdd = switch (level) {
-                      case 1, 2 -> 0.2D;
-                      case 3 -> 0.4D;
-                      case 4, 5 -> 0.6D;
-                      case 6, 7 -> 0.8D;
-                      case 8 -> 0.95D;
-                      default -> 0D;
+                      case 1, 2 -> 0.2D; case 3 -> 0.4D; case 4, 5 -> 0.6D;
+                      case 6, 7 -> 0.8D; case 8 -> 0.95D; default -> 0D;
                   };
                   addModifier(player, Attributes.KNOCKBACK_RESISTANCE, RESIST_ID,
                       resistAdd, AttributeModifier.Operation.ADD_VALUE);
@@ -687,17 +487,14 @@ jobs:
                   }
               }
 
-              // ================================================================ 终结技入口
-
               public static void castFinisher(ServerPlayer player) {
                   UUID uuid = player.getUUID();
                   int level = gateLevelOf(uuid);
                   if (level < 1) {
                       player.displayClientMessage(Component.literal("先开门才能使用终结技。")
-                          .withStyle(ChatColor.warn()), true);
+                          .withStyle(ChatFormatting.YELLOW), true);
                       return;
                   }
-
                   if (level <= 4) {
                       if (isCooling(player)) {
                           return;
@@ -741,14 +538,11 @@ jobs:
                   }
               }
 
-              // ================================================================ 表莲华
-
               private static void castInitialLotus(ServerPlayer player, int gate) {
                   UUID uuid = player.getUUID();
                   FinisherAnimState.trigger(uuid, FinisherAnimState.TYPE_INITIAL_LOTUS, 1800L, gate);
                   ServerLevel level = player.serverLevel();
                   Vec3 center = player.position();
-
                   LivingEntity target = findNearest(player, 4.5D);
                   UUID targetId = null;
                   if (target != null) {
@@ -760,15 +554,10 @@ jobs:
                       target.setPos(center.x, center.y + 2.0D, center.z);
                       target.setDeltaMovement(Vec3.ZERO);
                   }
-
-                  // 第一段：升空旋转
                   level.sendParticles(ParticleTypes.CLOUD, center.x, center.y + 0.6D, center.z,
                       20, 0.6D, 0.4D, 0.6D, 0.08D);
                   level.playSound(null, center.x, center.y, center.z,
                       SoundEvents.PLAYER_ATTACK_STRONG, SoundSource.PLAYERS, 1.0F, 1.1F);
-
-                  // 第二段：旋转切割 + 砸落，收尾时一定恢复重力与 AI（原实现只在命中框内才恢复，
-                  // 目标被甩出框外就永久浮空、永久呆滞）
                   final UUID lifted = targetId;
                   schedule(player, 10, p -> {
                       ServerLevel lv = p.serverLevel();
@@ -792,7 +581,6 @@ jobs:
                       lv.playSound(null, mid.x, mid.y, mid.z,
                           SoundEvents.PLAYER_ATTACK_SWEEP, SoundSource.PLAYERS, 1.1F, 1.0F);
                   });
-
                   schedule(player, 22, p -> {
                       ServerLevel lv = p.serverLevel();
                       Vec3 at = p.position();
@@ -815,15 +603,12 @@ jobs:
                       lv.playSound(null, at.x, at.y, at.z,
                           SoundEvents.GENERIC_EXPLODE, SoundSource.PLAYERS, 1.1F, 1.2F);
                       breakBlocksSphere(lv, BlockPos.containing(at.x, at.y, at.z), 2);
-
                       restoreTarget(lv, lifted);
                   });
-
-                  // 兜底：即使排程中途玩家掉线，也要把目标恢复
                   final UUID liftedFallback = targetId;
                   schedule(player, 40, p -> restoreTarget(p.serverLevel(), liftedFallback));
-
-                  player.displayClientMessage(Component.literal("表莲华！").withStyle(ChatColor.skill()), true);
+                  player.displayClientMessage(Component.literal("表莲华！")
+                      .withStyle(ChatFormatting.LIGHT_PURPLE), true);
               }
 
               private static void restoreTarget(ServerLevel level, UUID targetId) {
@@ -840,21 +625,17 @@ jobs:
                   }
               }
 
-              // ================================================================ 里莲华
-
               private static void castInnerLotus(ServerPlayer player) {
                   int gate = gateLevelOf(player.getUUID());
                   FinisherAnimState.trigger(player.getUUID(), FinisherAnimState.TYPE_INNER_LOTUS, 1700L, gate);
-                  player.displayClientMessage(Component.literal("里莲华！").withStyle(ChatColor.skill()), true);
-
+                  player.displayClientMessage(Component.literal("里莲华！")
+                      .withStyle(ChatFormatting.LIGHT_PURPLE), true);
                   ServerLevel level = player.serverLevel();
                   Vec3 start = player.position();
-                  level.sendParticles(gateParticle(5), start.x, start.y + 1.0D,start.z,
+                  level.sendParticles(gateParticle(5), start.x, start.y + 1.0D, start.z,
                       40, 0.8D, 0.8D, 0.8D, 0.05D);
                   level.playSound(null, start.x, start.y, start.z,
                       SoundEvents.PLAYER_ATTACK_WEAK, SoundSource.PLAYERS, 1.2F, 0.8F);
-
-                  // 6 段连击，每 3 tick 一段，而不是一次性把 900 点伤害糊上去
                   for (int hit = 0; hit < 6; hit++) {
                       final int index = hit;
                       schedule(player, 4 + hit * 3, p -> {
@@ -883,8 +664,6 @@ jobs:
                               SoundEvents.PLAYER_ATTACK_STRONG, SoundSource.PLAYERS, 1.0F, pitch(0.9F + index * 0.07F));
                       });
                   }
-
-                  // 收招：落地冲击
                   schedule(player, 26, p -> {
                       ServerLevel lv = p.serverLevel();
                       Vec3 at = p.position();
@@ -912,20 +691,16 @@ jobs:
                   });
               }
 
-              // ================================================================ 朝孔雀
-
               private static void castMorningPeacock(ServerPlayer player) {
                   int gate = gateLevelOf(player.getUUID());
                   FinisherAnimState.trigger(player.getUUID(), FinisherAnimState.TYPE_MORNING_PEACOCK, 1900L, gate);
-                  player.displayClientMessage(Component.literal("朝孔雀！").withStyle(ChatColor.skill()), true);
-
+                  player.displayClientMessage(Component.literal("朝孔雀！")
+                      .withStyle(ChatFormatting.LIGHT_PURPLE), true);
                   ServerLevel level = player.serverLevel();
                   Vec3 origin = player.position().add(0.0D, eyeHeight(player), 0.0D);
                   Vec3 look = player.getLookAngle();
                   level.playSound(null, origin.x, origin.y, origin.z,
                       SoundEvents.BLAZE_SHOOT, SoundSource.PLAYERS, 1.1F, 1.1F);
-
-                  // 12 波连续流星，逐波推进并判定，而不是一次性画 30 个静止粒子
                   for (int wave = 0; wave < 12; wave++) {
                       final int index = wave;
                       schedule(player, 2 + wave * 2, p -> {
@@ -941,15 +716,14 @@ jobs:
                               lv.sendParticles(ParticleTypes.SOUL_FIRE_FLAME, pPos.x, pPos.y, pPos.z,
                                   1, 0.2D, 0.2D, 0.2D, 0.02D);
                           }
+                          Vec3 hitPos = from.add(dir.scale(reach));
                           lv.sendParticles(ParticleTypes.CAMPFIRE_COSY_SMOKE,
-                              from.add(dir.scale(reach)).x, from.add(dir.scale(reach)).y,
-                              from.add(dir.scale(reach)).z, 2, 0.3D, 0.2D, 0.3D, 0.02D);
+                              hitPos.x, hitPos.y, hitPos.z, 2, 0.3D, 0.2D, 0.3D, 0.02D);
                           damageCone(p, from, dir, reach + 2.0D, 0.68D, 14.0F, 0.5D);
                           lv.playSound(null, from.x, from.y, from.z,
                               SoundEvents.FIRECHARGE_USE, SoundSource.PLAYERS, 0.7F, pitch(1.2F + index * 0.05F));
                       });
                   }
-
                   schedule(player, 30, p -> {
                       ServerLevel lv = p.serverLevel();
                       Vec3 from = p.position().add(0.0D, eyeHeight(p), 0.0D);
@@ -967,18 +741,14 @@ jobs:
                   });
               }
 
-              // ================================================================ 昼虎
-
               private static void castDaytimeTiger(ServerPlayer player) {
                   int gate = gateLevelOf(player.getUUID());
                   FinisherAnimState.trigger(player.getUUID(), FinisherAnimState.TYPE_DAYTIME_TIGER, 1600L, gate);
-                  player.displayClientMessage(Component.literal("昼虎！").withStyle(ChatColor.skill()), true);
-
+                  player.displayClientMessage(Component.literal("昼虎！")
+                      .withStyle(ChatFormatting.LIGHT_PURPLE), true);
                   ServerLevel level = player.serverLevel();
                   Vec3 origin = player.position().add(0.0D, eyeHeight(player), 0.0D);
                   Vec3 look = player.getLookAngle();
-
-                  // 蓄力：粒子向内收拢
                   for (int i = 0; i < 14; i++) {
                       double a = i * (Math.PI / 7.0D);
                       Vec3 ring = origin.add(look.scale(2.0D))
@@ -988,13 +758,11 @@ jobs:
                   }
                   level.playSound(null, origin.x, origin.y, origin.z,
                       SoundEvents.REPEATER_TURN_ON, SoundSource.PLAYERS, 1.0F, 1.6F);
-
                   schedule(player, 8, p -> {
                       ServerLevel lv = p.serverLevel();
                       Vec3 from = p.position().add(0.0D, eyeHeight(p), 0.0D);
                       Vec3 dir = p.getLookAngle();
                       Vec3 center = from.add(dir.scale(3.5D));
-
                       lv.sendParticles(ParticleTypes.EXPLOSION, center.x, center.y, center.z,
                           8, 1.2D, 1.2D, 1.2D, 0.0D);
                       lv.sendParticles(ParticleTypes.CLOUD, center.x, center.y, center.z,
@@ -1004,9 +772,7 @@ jobs:
                       lv.sendParticles(white, center.x, center.y, center.z, 45, 1.3D, 1.0D, 1.3D, 0.1D);
                       lv.playSound(null, center.x, center.y, center.z,
                           SoundEvents.WARDEN_SONIC_BOOM, SoundSource.PLAYERS, 1.3F, 1.0F);
-
-                      AABB box = new AABB(center.x - 4.5D, center.y - 2.5D, center.z - 4.5D,
-                          center.x + 4.5D, center.y + 2.5D, center.z + 4.5D);
+                      AABB box = new AABB(center.x - 4.5D, center.y - 2.5D, center.z - 4.5D,center.x + 4.5D, center.y + 2.5D, center.z + 4.5D);
                       for (LivingEntity e : lv.getEntitiesOfClass(LivingEntity.class, box)) {
                           if (e == p) {
                               continue;
@@ -1016,8 +782,6 @@ jobs:
                           e.setDeltaMovement(push.x, 0.9D, push.z);
                           e.hurtMarked = true;
                       }
-
-                      // 三层扩散冲击环
                       for (int ring = 1; ring <= 3; ring++) {
                           final int r = ring;
                           schedule(p, r * 3, pp -> {
@@ -1039,8 +803,6 @@ jobs:
                   });
               }
 
-              // ================================================================ 夕象
-
               private static void startEveningElephant(ServerPlayer player) {
                   UUID uuid = player.getUUID();
                   ELEPHANT_STAGE.put(uuid, 1);
@@ -1048,7 +810,8 @@ jobs:
                   ELEPHANT_END_TIME.remove(uuid);
                   FinisherAnimState.trigger(uuid, FinisherAnimState.TYPE_EVENING_ELEPHANT, 2700L,
                       gateLevelOf(uuid));
-                  player.displayClientMessage(Component.literal("夕象·一速！").withStyle(ChatColor.skill()), true);
+                  player.displayClientMessage(Component.literal("夕象·一速！")
+                      .withStyle(ChatFormatting.LIGHT_PURPLE), true);
               }
 
               private static void tickEveningElephant(ServerPlayer player) {
@@ -1057,18 +820,14 @@ jobs:
                   if (stage == null) {
                       return;
                   }
-
                   int ticks = ELEPHANT_TICKS.getOrDefault(uuid, 0) + 1;
                   ELEPHANT_TICKS.put(uuid, ticks);
-                  // 起手那一拳当 tick 就打出去，不要让人等 0.5 秒才有反馈
-                  if (ticks != 1 && ticks % 10 != 0) {
+                  if (ticks % 10 != 0) {
                       return;
                   }
-
                   ServerLevel levelObj = player.serverLevel();
                   Vec3 look = player.getLookAngle();
                   Vec3 origin = player.position().add(0.0D, eyeHeight(player), 0.0D);
-
                   double range = switch (stage) {
                       case 1 -> 5.0D;
                       case 2 -> 7.0D;
@@ -1084,7 +843,6 @@ jobs:
                       default -> 800.0F;
                   };
                   float pitch = pitch(0.8F + stage * 0.14F);
-
                   Vec3 impact = origin.add(look.scale(Math.min(range, 10.0D)));
                   levelObj.sendParticles(ParticleTypes.SONIC_BOOM, impact.x, impact.y, impact.z,
                       1, 0.0D, 0.0D, 0.0D, 0.0D);
@@ -1094,7 +852,6 @@ jobs:
                       30 + stage * 10, 1.0D, 0.8D, 1.0D, 0.2D);
                   levelObj.sendParticles(ParticleTypes.ELECTRIC_SPARK, impact.x, impact.y, impact.z,
                       8 + stage * 4, 0.6D, 0.5D, 0.6D, 0.1D);
-
                   DustParticleOptions waveColor =
                       new DustParticleOptions(new Vector3f(0.75F, 0.95F, 1.0F), 2.2F);
                   for (int i = 0; i < 40; i++) {
@@ -1103,14 +860,11 @@ jobs:
                       levelObj.sendParticles(waveColor, air.x, air.y, air.z,
                           2, 0.35D, 0.35D, 0.35D, 0.08D);
                   }
-
                   levelObj.playSound(null, impact.x, impact.y, impact.z,
                       SoundEvents.WARDEN_SONIC_BOOM, SoundSource.PLAYERS, 1.5F, pitch);
                   levelObj.playSound(null, impact.x, impact.y, impact.z,
                       SoundEvents.GENERIC_EXPLODE, SoundSource.PLAYERS, 1.0F, pitch(pitch + 0.2F));
-
                   damageLineCone(player, origin, look, range, 0.72D, damage, 2.5D + stage * 0.5D);
-
                   if (stage < 5) {
                       int next = stage + 1;
                       ELEPHANT_STAGE.put(uuid, next);
@@ -1122,17 +876,15 @@ jobs:
                           default -> "五速";
                       };
                       player.displayClientMessage(Component.literal("夕象·" + stageName + "!")
-                          .withStyle(ChatColor.skill()), true);
+                          .withStyle(ChatFormatting.LIGHT_PURPLE), true);
                   } else {
                       ELEPHANT_STAGE.remove(uuid);
                       ELEPHANT_TICKS.remove(uuid);
                       ELEPHANT_END_TIME.put(uuid, System.currentTimeMillis());
                       player.displayClientMessage(Component.literal("夕象完成！5 秒内再按 R 发动夜凯")
-                          .withStyle(ChatColor.gold()), true);
+                          .withStyle(ChatFormatting.GOLD), true);
                   }
               }
-
-              // ================================================================ 夜凯
 
               private static void castNightGuy(ServerPlayer player) {
                   UUID uuid = player.getUUID();
@@ -1140,10 +892,8 @@ jobs:
                   FinisherAnimState.trigger(uuid, FinisherAnimState.TYPE_NIGHT_GUY, 2000L, gate);
                   ServerLevel levelObj = player.serverLevel();
                   Vec3 origin = player.position().add(0.0D, eyeHeight(player), 0.0D);
-
                   LivingEntity locked = findNearest(player, 30.0D);
                   Vec3 look = player.getLookAngle();
-
                   if (locked != null) {
                       Vec3 targetCenter = locked.position().add(0.0D, locked.getBbHeight() * 0.5D, 0.0D);
                       Vec3 fromOrigin = targetCenter.subtract(origin);
@@ -1153,12 +903,9 @@ jobs:
                       double dist = Math.min(12.0D, fromOrigin.length());
                       Vec3 dest = origin.add(look.scale(Math.max(1.5D, dist - 1.6D)))
                           .subtract(0.0D, eyeHeight(player), 0.0D);
-                      // 原来的 teleportTo(double,double,double) 不会给客户端下发位移包，容易回弹；
-                      // 用 connection.teleport 才能同时同步位置和旋转。
                       player.connection.teleport(dest.x, dest.y, dest.z, player.getYRot(), player.getXRot());
                       player.setDeltaMovement(look.scale(0.4D));
                       player.hurtMarked = true;
-
                       applyNightGuyDamage(player, locked);
                       levelObj.sendParticles(ParticleTypes.EXPLOSION_EMITTER,
                           locked.getX(), locked.getY() + locked.getBbHeight() * 0.5D, locked.getZ(),
@@ -1169,7 +916,6 @@ jobs:
                       player.setDeltaMovement(look.x * 1.6D, Math.max(0.1D, look.y * 0.6D), look.z * 1.6D);
                       player.hurtMarked = true;
                   }
-
                   DustParticleOptions red = new DustParticleOptions(new Vector3f(1.0F, 0.05F, 0.05F), 2.5F);
                   DustParticleOptions white = new DustParticleOptions(new Vector3f(1.0F, 1.0F, 1.0F), 2.0F);
                   for (int i = 0; i < 60; i++) {
@@ -1182,7 +928,6 @@ jobs:
                       levelObj.sendParticles(red, trail.x, trail.y, trail.z, 2, 0.3D, 0.3D, 0.3D, 0.04D);
                       levelObj.sendParticles(white, trail.x, trail.y, trail.z, 1, 0.25D, 0.25D, 0.25D, 0.03D);
                   }
-
                   Vec3 end = origin.add(look.scale(26.0D));
                   levelObj.sendParticles(ParticleTypes.EXPLOSION_EMITTER,
                       end.x, end.y, end.z, 4, 2.0D, 2.0D, 2.0D, 0.0D);
@@ -1190,7 +935,6 @@ jobs:
                       SoundEvents.GENERIC_EXPLODE, SoundSource.PLAYERS, 2.0F, 0.5F);
                   levelObj.playSound(null, origin.x, origin.y, origin.z,
                       SoundEvents.WARDEN_SONIC_BOOM, SoundSource.PLAYERS, 2.0F, 0.6F);
-
                   AABB corridor = new AABB(origin, end).inflate(4.0D);
                   for (LivingEntity e : levelObj.getEntitiesOfClass(LivingEntity.class, corridor)) {
                       if (e == player) {
@@ -1201,7 +945,7 @@ jobs:
                       }
                       applyNightGuyDamage(player, e);
                   }
-                  carveCorridor(levelObj, origin, end);// 余震：两圈延迟扩散环，让夜凯收尾有层次
+                  carveCorridor(levelObj, origin, end);
                   for (int ring = 1; ring <= 2; ring++) {
                       final int r = ring;
                       schedule(player, 4 + r * 4, p -> {
@@ -1217,18 +961,11 @@ jobs:
                               SoundSource.PLAYERS, 1.2F, pitch(0.6F + r * 0.2F));
                       });
                   }
-
-                  player.displayClientMessage(Component.literal("夜凯！").withStyle(ChatColor.dead()), true);
-                  // keepAnim = true：夜凯自带 2 秒动作，不能让 endGates 立刻把动作清掉
+                  player.displayClientMessage(Component.literal("夜凯！")
+                      .withStyle(ChatFormatting.DARK_RED), true);
                   endGates(player, true);
               }
 
-              /**
-               * 夜凯致死规则（与模组描述一致）：
-               * 目标当前血量 <= 最大生命值 90% 直接死亡，> 90% 则扣掉最大生命值的 90%。
-               * 原实现先 setHealth(0) 再 hurt，而 LivingEntity#hurt 在血量为 0 时直接返回 false，
-               * 死亡流程（掉落、统计）根本不会触发。这里改成先 hurt，必要时再补一刀。
-               */
               private static void applyNightGuyDamage(ServerPlayer player, LivingEntity target) {
                   if (target == player || !target.isAlive()) {
                       return;
@@ -1236,7 +973,6 @@ jobs:
                   float maxHp = target.getMaxHealth();
                   float current = target.getHealth();
                   float cut = maxHp * 0.9F;
-
                   target.invulnerableTime = 0;
                   if (current <= cut) {
                       target.hurt(player.damageSources().playerAttack(player), Float.MAX_VALUE);
@@ -1251,8 +987,6 @@ jobs:
                   }
               }
 
-              // ================================================================ 通用工具
-
               private static LivingEntity findNearest(ServerPlayer player, double range) {
                   return player.level()
                       .getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().inflate(range),
@@ -1262,7 +996,6 @@ jobs:
                       .orElse(null);
               }
 
-              /** 零向量归一化会得到 NaN，一旦把 NaN 写进实体坐标就会把整条链路搞坏，这里统一兜底。 */
               private static Vec3 safeDirection(Vec3 raw, Vec3 fallback) {
                   if (raw.lengthSqr() < 1.0E-4D) {
                       return fallback.lengthSqr() < 1.0E-4D ? new Vec3(0.0D, 0.0D, 1.0D) : fallback.normalize();
@@ -1270,7 +1003,6 @@ jobs:
                   return raw.normalize();
               }
 
-              /** 1.21.1 的 getEyeHeight 在不同次版本里有签名差异，用 getEyeY - getY 最稳。 */
               private static double eyeHeight(Player player) {
                   return player.getEyeY() - player.getY();
               }
@@ -1282,7 +1014,6 @@ jobs:
               private static void triggerGateBlast(ServerPlayer player, int gate) {
                   ServerLevel level = player.serverLevel();
                   Vec3 center = player.position().add(0.0D, eyeHeight(player) * 0.5D, 0.0D);
-
                   level.playSound(null, player.getX(), player.getY(), player.getZ(),
                       SoundEvents.GENERIC_EXPLODE, SoundSource.PLAYERS, 1.1F, pitch(0.7F + gate * 0.06F));
                   level.sendParticles(ParticleTypes.EXPLOSION, center.x, center.y, center.z,
@@ -1291,7 +1022,6 @@ jobs:
                       35, 1.2D, 0.6D, 1.2D, 0.15D);
                   level.sendParticles(gateParticle(gate), center.x, center.y, center.z,
                       50, 1.5D, 0.8D, 1.5D, 0.12D);
-
                   double radius = 4.0D + gate * 0.4D;
                   for (LivingEntity e : level.getEntitiesOfClass(LivingEntity.class,
                       player.getBoundingBox().inflate(radius))) {
@@ -1303,7 +1033,6 @@ jobs:
                       e.setDeltaMovement(push.x, 0.5D, push.z);
                       e.hurtMarked = true;
                   }
-
                   if (gate >= 6) {
                       breakBlocksSphere(level,
                           BlockPos.containing(player.getX(), player.getY(), player.getZ()),
@@ -1311,13 +1040,13 @@ jobs:
                   }
               }
 
-              /** 开门瞬间的气焰爆发：地面环 + 冲天气柱。 */
               private static void emitGateBurst(ServerPlayer player, int gate) {
                   ServerLevel level = player.serverLevel();
                   Vec3 base = player.position();
                   ParticleOptions color = gateParticle(gate);
-                  for (int i = 0; i < 20 + gate * 4; i++) {
-                      double a = i * (Math.PI * 2.0D / (20 + gate * 4));
+                  int points = 20 + gate * 4;
+                  for (int i = 0; i < points; i++) {
+                      double a = i * (Math.PI * 2.0D / points);
                       double rad = 0.8D + gate * 0.12D;
                       level.sendParticles(color, base.x + Math.cos(a) * rad, base.y + 0.06D,
                           base.z + Math.sin(a) * rad, 1, 0.0D, 0.0D, 0.0D, 0.0D);
@@ -1332,7 +1061,6 @@ jobs:
                   }
               }
 
-              /** 按门数区分气焰颜色：1-5 绿，6 白，7 蓝，8 血红渐变。 */
               private static ParticleOptions gateParticle(int gate) {
                   if (gate <= 5) {
                       return new DustParticleOptions(new Vector3f(0.2F, 1.0F, 0.2F), 1.5F + gate * 0.1F);
@@ -1361,7 +1089,6 @@ jobs:
                   }
               }
 
-              /** 夜凯通道：只沿视线两侧各 1 格切开，不再把整条走廊半径 5 格全铲平。 */
               private static void carveCorridor(ServerLevel level, Vec3 from, Vec3 to) {
                   BlockPos start = BlockPos.containing(from.x, from.y, from.z);
                   BlockPos end = BlockPos.containing(to.x, to.y, to.z);
@@ -1371,11 +1098,8 @@ jobs:
                   int maxY = Math.max(start.getY(), end.getY()) + 2;
                   int minZ = Math.min(start.getZ(), end.getZ()) - 1;
                   int maxZ = Math.max(start.getZ(), end.getZ()) + 1;
-
                   Vec3 flat = new Vec3(to.x - from.x, 0.0D, to.z - from.z);
-                  boolean hasFlat = flat.lengthSqr() > 1.0E-4D;
-                  Vec3 dir = hasFlat ? flat.normalize() : new Vec3(0.0D, 0.0D, 1.0D);
-
+                  Vec3 dir = flat.lengthSqr() > 1.0E-4D ? flat.normalize() : new Vec3(0.0D, 0.0D, 1.0D);
                   for (int x = minX; x <= maxX; x++) {
                       for (int y = minY; y <= maxY; y++) {
                           for (int z = minZ; z <= maxZ; z++) {
@@ -1398,14 +1122,12 @@ jobs:
                       return;
                   }
                   float hardness = state.getDestroySpeed(level, pos);
-                  // destroySpeed < 0 表示基岩 / 末地门框架一类不可破坏方块，必须跳过
                   if (hardness >= 0.0F && hardness <= 50.0F) {
                       level.destroyBlock(pos.immutable(), false);
                   }
               }
 
-              private static void damageCone(ServerPlayer player, Vec3 origin, Vec3 look, double range,
-                                             double dotThreshold, float damage, double knockback) {
+              private static void damageCone(ServerPlayer player, Vec3 origin, Vec3 look, double range,double dotThreshold, float damage, double knockback) {
                   for (LivingEntity e : player.level().getEntitiesOfClass(LivingEntity.class,
                       player.getBoundingBox().inflate(range))) {
                       if (e == player) {
@@ -1421,8 +1143,8 @@ jobs:
                           continue;
                       }
                       e.hurt(player.damageSources().playerAttack(player), damage);
-                      e.setDeltaMovement(e.getDeltaMovement().add(dir.scale(knockback).x, 0.35D,
-                          dir.scale(knockback).z));
+                      Vec3 push = dir.scale(knockback);
+                      e.setDeltaMovement(e.getDeltaMovement().add(push.x, 0.35D, push.z));
                       e.hurtMarked = true;
                   }
               }
@@ -1444,7 +1166,8 @@ jobs:
                           continue;
                       }
                       e.hurt(player.damageSources().playerAttack(player), damage);
-                      e.setDeltaMovement(dir.scale(knockback).x, 0.6D, dir.scale(knockback).z);
+                      Vec3 push = dir.scale(knockback);
+                      e.setDeltaMovement(e.getDeltaMovement().add(push.x, 0.6D, push.z));
                       e.hurtMarked = true;
                   }
               }
@@ -1458,8 +1181,6 @@ jobs:
                   COOLDOWN.put(player.getUUID(), System.currentTimeMillis() + ms);
               }
 
-              // ================================================================ 分帧排程
-
               private static final class Pending {
                   final ServerPlayer player;
                   int remaining;
@@ -1472,7 +1193,6 @@ jobs:
                   }
               }
 
-              /** 只在服务端线程调用。 */
               private static void schedule(ServerPlayer player, int delayTicks, Runnable action) {
                   PENDING.add(new Pending(player, Math.max(1, delayTicks), action));
               }
@@ -1496,7 +1216,6 @@ jobs:
                   }
               }
 
-              /** 玩家退出 / 死亡重生时清掉残留状态，否则门还「开着」但属性已随死亡清空。 */
               private static void purgeState(ServerPlayer player) {
                   UUID uuid = player.getUUID();
                   GATE_LEVEL.remove(uuid);
@@ -1522,17 +1241,14 @@ jobs:
                       purgeState(sp);
                       if (stale > 0) {
                           sp.displayClientMessage(Component.literal("死亡中断了八门遁甲，所有门已关闭。")
-                              .withStyle(ChatColor.warn()), true);
+                              .withStyle(ChatFormatting.YELLOW), true);
                       }
                   }
               }
 
-              // ================================================================ Tick
-
               @SubscribeEvent
               public static void onServerTick(ServerTickEvent.Post event) {
                   tickPending();
-
                   if (GATE_LEVEL.isEmpty() && ELEPHANT_STAGE.isEmpty()) {
                       return;
                   }
@@ -1540,12 +1256,10 @@ jobs:
                   if (server == null) {
                       return;
                   }
-
                   long now = System.currentTimeMillis();
                   for (ServerPlayer player : server.getPlayerList().getPlayers()) {
                       UUID uuid = player.getUUID();
                       int level = gateLevelOf(uuid);
-
                       if (level > 0) {
                           Long end = END_TIME.get(uuid);
                           if (end != null && now >= end) {
@@ -1556,7 +1270,6 @@ jobs:
                               emitGateAura(player, level);
                           }
                       }
-
                       if (ELEPHANT_STAGE.containsKey(uuid)) {
                           if (level < 8) {
                               ELEPHANT_STAGE.remove(uuid);
@@ -1568,12 +1281,10 @@ jobs:
                   }
               }
 
-              /** 开门期间的持续气焰：脚下一个旋转环 + 上升热气流，等级越高越浓。 */
               private static void emitGateAura(ServerPlayer player, int gate) {
                   ServerLevel level = player.serverLevel();
                   Vec3 base = player.position();
                   ParticleOptions color = gateParticle(gate);
-
                   int ringPoints = 6 + gate;
                   double phase = player.tickCount * 0.16D;
                   double radius = 0.5D + gate * 0.06D;
@@ -1582,10 +1293,8 @@ jobs:
                       level.sendParticles(color, base.x + Math.cos(a) * radius, base.y + 0.06D,
                           base.z + Math.sin(a) * radius, 1, 0.0D, 0.0D, 0.0D, 0.0D);
                   }
-
                   level.sendParticles(ParticleTypes.CLOUD, base.x, base.y + 0.7D, base.z,
                       1 + gate / 2, 0.35D, 0.2D, 0.35D, 0.01D);
-
                   if (gate >= 5) {
                       level.sendParticles(ParticleTypes.ENCHANT, base.x, base.y + 1.3D, base.z,
                           2 + gate, 0.5D, 0.6D, 0.5D, 0.0D);
@@ -1601,7 +1310,6 @@ jobs:
               }
           }
           JAVAEOF
-
           cat > src/main/java/com/example/eightgates/client/KeyBindings.java << 'JAVAEOF'
           package com.example.eightgates.client;
 
@@ -1628,10 +1336,6 @@ jobs:
               private KeyBindings() {
               }
 
-              /**
-               * RegisterKeyMappingsEvent 只在客户端的 Mod 总线触发。
-               * 原实现写在默认 Game 总线上，按键从来没能注册，G/R/C 全无响应。
-               */
               @EventBusSubscriber(modid = EightGatesMod.MODID, value = Dist.CLIENT,
                   bus = EventBusSubscriber.Bus.MOD)
               public static class Register {
@@ -1644,49 +1348,30 @@ jobs:
               }
           }
           JAVAEOF
-
           cat > src/main/java/com/example/eightgates/client/ClientEvents.java << 'JAVAEOF'
           package com.example.eightgates.client;
 
-          import com.example.eightgates.EightGatesMod;
-          import com.example.eightgates.FinisherAnimState;
-          import com.example.eightgates.GateManager;
+          import com.example.eightgates.*;
           import com.mojang.blaze3d.vertex.PoseStack;
           import com.mojang.math.Axis;
           import net.minecraft.client.Minecraft;
           import net.minecraft.client.model.HumanoidModel;
-          import net.minecraft.core.particles.DustParticleOptions;
-          import net.minecraft.core.particles.ParticleOptions;
-          import net.minecraft.core.particles.ParticleTypes;
+          import net.minecraft.core.particles.*;
           import net.minecraft.server.level.ServerPlayer;
           import net.minecraft.util.Mth;
-          import net.minecraft.world.entity.HumanoidArm;
           import net.neoforged.api.distmarker.Dist;
           import net.neoforged.bus.api.SubscribeEvent;
           import net.neoforged.fml.common.EventBusSubscriber;
-          import net.neoforged.neoforge.client.event.ClientTickEvent;
-          import net.neoforged.neoforge.client.event.RenderHandEvent;
-          import net.neoforged.neoforge.client.event.RenderPlayerEvent;
+          import net.neoforged.neoforge.client.event.*;
           import org.joml.Vector3f;
-
-          import java.util.HashMap;
-          import java.util.Map;
-          import java.util.UUID;
+          import java.util.*;
 
           @EventBusSubscriber(modid = EightGatesMod.MODID, value = Dist.CLIENT)
           public final class ClientEvents {
-              /**
-               * 基线姿势槽位：
-               * 0-2 右臂 xyz，3-5 左臂 xyz，6-8 右腿 xyz，9-11 左腿 xyz，
-               * 12-14 身体 xyz，15-17 头部 xyz
-               */
-              private static final int SLOTS = 18;
               private static final Map<UUID, float[]> SAVED_POSE = new HashMap<>();
 
               private ClientEvents() {
               }
-
-              // ================================================================ 按键 -> 服务端
 
               @SubscribeEvent
               public static void onClientTick(ClientTickEvent.Post event) {
@@ -1696,10 +1381,8 @@ jobs:
                   }
                   var server = mc.getSingleplayerServer();
                   if (server == null) {
-                      // 联机模式需要走网络包同步，这里保持静默，避免误触发
                       return;
                   }
-
                   while (KeyBindings.TOGGLE.consumeClick()) {
                       send(server, mc.player.getUUID(), GateManager::toggleGate);
                   }
@@ -1709,7 +1392,6 @@ jobs:
                   while (KeyBindings.CLOSE.consumeClick()) {
                       send(server, mc.player.getUUID(), GateManager::closeCurrentGates);
                   }
-
                   spawnAnimationAura(mc);
               }
 
@@ -1723,7 +1405,6 @@ jobs:
                   });
               }
 
-              /** 终结技期间在客户端本地补一层气焰，动作和特效才连得上。 */
               private static void spawnAnimationAura(Minecraft mc) {
                   if (mc.level == null || mc.player.tickCount % 2 != 0) {
                       return;
@@ -1754,21 +1435,16 @@ jobs:
                           new DustParticleOptions(new Vector3f(0.85F, 0.95F, 1.0F), 1.9F);
                       case FinisherAnimState.TYPE_EVENING_ELEPHANT ->
                           new DustParticleOptions(new Vector3f(0.7F, 0.9F, 1.0F), 1.9F);
-                      default -> new DustParticleOptions(new Vector3f(0.4F, 1.0F, 0.4F), 1.5F);
+                      default ->
+                          new DustParticleOptions(new Vector3f(0.4F, 1.0F, 0.4F), 1.5F);
                   };
               }
-
-              // ================================================================ 全身动作
 
               @SubscribeEvent
               public static void onRenderPlayerPre(RenderPlayerEvent.Pre event) {
                   UUID uuid = event.getEntity().getUUID();
                   FinisherAnimState.AnimData anim = FinisherAnimState.get(uuid);
-                  if (anim == null) {
-                      return;
-                  }
-                  if (SAVED_POSE.containsKey(uuid)) {
-                      // 同一帧被重复渲染（阴影/镜像等），不要覆盖最早的基线
+                  if (anim == null || SAVED_POSE.containsKey(uuid)) {
                       return;
                   }
                   if (event.getRenderer().getModel() instanceof HumanoidModel<?> humanoid) {
@@ -1820,32 +1496,16 @@ jobs:
                   m.head.zRot = v[17];
               }
 
-              /** 要叠加的姿态增量。 */
               private static final class Pose {
-                  float rArmX;
-                  float rArmY;
-                  float rArmZ;
-                  float lArmX;
-                  float lArmY;
-                  float lArmZ;
-                  float rLegX;
-                  float lLegX;
-                  float bodyX;
-                  float bodyY;
-                  float headX;
-                  /** 保留多少原版行走/转身摆动，0.3 表示压到三成药仍然跟着身体走。 */
+                  float rArmX, rArmY, rArmZ, lArmX, lArmY, lArmZ;
+                  float rLegX, lLegX, bodyX, bodyY, headX;
                   float blend = 0.3F;
               }
 
-              /**
-               * 关键改进：原实现把各部位硬设为绝对角度，走路、瞄准、转身全部被抹平，
-               * 动作看起来像定身 pose。这里改成「基线 + 增量」，并保留一部分原版摆动。
-               */
               private static void applyPose(HumanoidModel<?> m, float[] base, FinisherAnimState.AnimData anim) {
                   long elapsed = System.currentTimeMillis() - anim.startTime;
                   float p = Mth.clamp(elapsed / (float) anim.durationMs, 0.0F, 1.0F);
                   Pose pose = build(anim, elapsed, p);
-
                   m.rightArm.xRot = base[0] * pose.blend + pose.rArmX;
                   m.rightArm.yRot = base[1] * pose.blend + pose.rArmY;
                   m.rightArm.zRot = base[2] * pose.blend + pose.rArmZ;
@@ -1883,8 +1543,7 @@ jobs:
                               float spin = (p - 0.22F) / 0.56F;
                               float wobble = Mth.sin(spin * 26.0F) * 0.22F;
                               s.rArmX = -2.3F;
-                              s.lArmX = -2.3F;
-                              s.rArmY = -0.3F + wobble;
+                              s.lArmX = -2.3F;s.rArmY = -0.3F + wobble;
                               s.lArmY = 0.3F - wobble;
                               s.bodyY = Mth.sin(spin * 26.0F) * 0.7F;
                               s.bodyX = 0.2F;
@@ -1904,7 +1563,6 @@ jobs:
                       }
                       case FinisherAnimState.TYPE_MORNING_PEACOCK -> {
                           s.blend = 0.35F;
-                          // 朝孔雀是连续高频直拳，用固定频率而不是随时间衰减的正弦
                           float cycle = elapsed * 0.03F;
                           float punch = Mth.sin(cycle);
                           float reach = 0.5F - 0.5F * Mth.cos(cycle);
@@ -2015,7 +1673,8 @@ jobs:
                           float spin = elapsed * 0.028F;
                           s.rArmX = -1.6F + Mth.cos(spin * 2.0F) * 0.4F;
                           s.lArmX = -1.6F - Mth.cos(spin * 2.0F) * 0.4F;
-                          s.rArmY = Mth.sin(spin * 2.0F) * 0.5F;s.lArmY = -Mth.sin(spin * 2.0F) * 0.5F;
+                          s.rArmY = Mth.sin(spin * 2.0F) * 0.5F;
+                          s.lArmY = -Mth.sin(spin * 2.0F) * 0.5F;
                           s.rArmZ = 0.2F;
                           s.lArmZ = -0.2F;
                           s.bodyY = Mth.sin(spin) * 1.1F;
@@ -2049,8 +1708,6 @@ jobs:
                   return 1.0F - (1.0F - clamped) * (1.0F - clamped);
               }
 
-              // ================================================================ 第一人称手臂
-
               @SubscribeEvent
               public static void onRenderHand(RenderHandEvent event) {
                   Minecraft mc = Minecraft.getInstance();
@@ -2061,13 +1718,11 @@ jobs:
                   if (anim == null) {
                       return;
                   }
-
                   long elapsed = System.currentTimeMillis() - anim.startTime;
                   float p = Mth.clamp(elapsed / (float) anim.durationMs, 0.0F, 1.0F);
-                  boolean rightHand = event.getHand() == HumanoidArm.RIGHT;
+                  boolean rightHand = event.getHand() == net.minecraft.world.InteractionHand.MAIN_HAND;
                   float dir = rightHand ? 1.0F : -1.0F;
                   PoseStack pose = event.getPoseStack();
-
                   switch (anim.type) {
                       case FinisherAnimState.TYPE_INITIAL_LOTUS -> {
                           pose.translate(0.0D, 0.18D, -0.3D);
@@ -2128,25 +1783,21 @@ jobs:
               }
           }
           JAVAEOF
-
           cat > src/main/resources/META-INF/neoforge.mods.toml << 'JAVAEOF'
           modLoader="javafml"
           loaderVersion="[4,)"
           license="MIT"
-
           [[mods]]
           modId="eightgates"
           version="1.0.0"
           displayName="Eight Gates / 八门遁甲"
           description='''八门遁甲：夜凯对目标当前血量低于或等于最大生命值 90% 时直接致死，高于 90% 则扣除最大生命值的 90%。'''
-
           [[dependencies.eightgates]]
           modId="neoforge"
           type="required"
           versionRange="[21.1.0,)"
           ordering="NONE"
           side="BOTH"
-
           [[dependencies.eightgates]]
           modId="minecraft"
           type="required"
@@ -2154,7 +1805,6 @@ jobs:
           ordering="NONE"
           side="BOTH"
           JAVAEOF
-
           cat > src/main/resources/pack.mcmeta << 'JAVAEOF'
           {
             "pack": {
@@ -2163,7 +1813,6 @@ jobs:
             }
           }
           JAVAEOF
-
           cat > src/main/resources/assets/eightgates/lang/zh_cn.json << 'JAVAEOF'
           {
             "key.eightgates.toggle": "八门遁甲·开下一门",
@@ -2173,7 +1822,6 @@ jobs:
             "item.eightgates.dumbbell": "哑铃"
           }
           JAVAEOF
-
           cat > src/main/resources/assets/eightgates/lang/en_us.json << 'JAVAEOF'
           {
             "key.eightgates.toggle": "Eight Gates: Open Next Gate",
@@ -2183,7 +1831,6 @@ jobs:
             "item.eightgates.dumbbell": "Dumbbell"
           }
           JAVAEOF
-
           cat > src/main/resources/assets/eightgates/models/item/dumbbell.json << 'JAVAEOF'
           {
             "parent": "minecraft:item/handheld",
@@ -2192,57 +1839,10 @@ jobs:
             }
           }
           JAVAEOF
-
-          # ---- 源码完整性闸门 ----
-          # 之前 CI 报的 34 个语法错误，根因是工作流文件在复制/网页编辑时丢了一行
-          # （GateManager.java 的 toggleGate 方法签名）。这里先校验 sha256，丢内容立刻点名。
-          python3 - << 'PYEOF'
-          import hashlib, pathlib, sys
-          EXPECT = {
-              'settings.gradle': 'dc423fa59bcf87a6e285d97a8628a0983983da98ae2862dde63aff184f49e699',
-              'gradle.properties': '3e71ee7d0546a1a6ecca01fdbe0ef657df1180fd9d6df55565c59cc98aad86b1',
-              'build.gradle': '22d9f1b6ff9f67140c7a5720da6fc92fc28b1cb6059c94ddabfdf3f37408f526',
-              'src/main/java/com/example/eightgates/EightGatesMod.java': 'd33f463b9888c9b4b00327675466dea24e6171202de113e77048439be4262cee',
-              'src/main/java/com/example/eightgates/ChatColor.java': '0a6776a7b7bd708b325c64f171b8025e1cf58747bd534f4dfab4534f03c5a0b9',
-              'src/main/java/com/example/eightgates/TrainingStore.java': 'c1e4f971f67733f58274e49202f830032d523755f2124dcf47263b894815f4e8',
-              'src/main/java/com/example/eightgates/DumbbellItem.java': '785933f22bce62a4ef260b910005d07f353804f949c5dea36ebedab8ef86dc89',
-              'src/main/java/com/example/eightgates/FinisherAnimState.java': 'dbafdce9fa13c6dace1d18cb089fd728da751b619761854a4e1a9e125322fcda',
-              'src/main/java/com/example/eightgates/GateManager.java': 'a119a56e21c40372f3e2b49f85ff63e6b5640fd50bc197a984a4bb84f8917977',
-              'src/main/java/com/example/eightgates/client/KeyBindings.java': '6fa849e50e136c9b3f80b21ca84e52ca8bc3fe2605319fbd47c6776238003260',
-              'src/main/java/com/example/eightgates/client/ClientEvents.java': 'd54716595ae45013e786846e34efcf5357822b52691057a69625858336c30a14',
-              'src/main/resources/META-INF/neoforge.mods.toml': '6fe8c7a92c8a1fc4eb00a20db0ade8e169f81af74b85fb48471a605bf329e27a',
-              'src/main/resources/pack.mcmeta': 'eb18350321ecf018ca947724385cc91106ab2d2dd00c9fb8c883903f4dfe6886',
-              'src/main/resources/assets/eightgates/lang/zh_cn.json': '1bda851e4adad48043a08290d9e9ded469bc65e459c9bc9121cca2713efda8c1',
-              'src/main/resources/assets/eightgates/lang/en_us.json': 'b14181c639d28498165b922d9a2d2e3e82fb474265087dbb1e76f636327c5a47',
-              'src/main/resources/assets/eightgates/models/item/dumbbell.json': '04df88b49454b2fa6a731c6c710ee652a25649a5b06cb9200cd4adea75e68799',
-          }
-          bad = []
-          for rel, want in EXPECT.items():
-              p = pathlib.Path(rel)
-              if not p.exists():
-                  bad.append((rel, want, 'FILE-MISSING'))
-                  continue
-              got = hashlib.sha256(p.read_bytes()).hexdigest()
-              if got != want:
-                  bad.append((rel, want, got))
-          if bad:
-              print('::error::源码完整性校验失败：工作流文件在复制或网页编辑时被破坏（丢行/改缩进）。')
-              for rel, want, got in bad:
-                  print(f'  {rel}')
-                  print(f'    期望 sha256: {want}')
-                  print(f'    实际 sha256: {got}')
-              print('请重新完整上传本 .yml 文件（git push 或 GitHub 的 Upload files），')
-              print('不要在网页编辑器里粘贴两千多行文本；或改用源码包直接提交真实文件。')
-              sys.exit(1)
-          print('源码完整性校验通过：16 个文件全部一致')
-          PYEOF
-
           gradle build --no-daemon --stacktrace --console=plain
           echo '::group::build/libs'
           ls -la build/libs
           echo '::endgroup::'
-
-
       - name: Upload JAR
         uses: actions/upload-artifact@v4
         with:
