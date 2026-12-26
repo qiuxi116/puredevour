@@ -1,59 +1,59 @@
-姓名：构建八个Gate JAR
-在……之上:
-          org.gradle.daemon=false推:
-    分支机构: [主，主]
+name: Build Eight Gates JAR
+on:
+  push:
+    branches: [main, master]
   pull_request:
-    分支机构: [主，主]
+    branches: [main, master]
   workflow_dispatch:
-权限:
-  内容：读取
-并发性:
-分组：eightgates-${{github.ref}}
-  正在取消没有
-招聘:
-  建立:
-    连续的: 优酷最新版本
-    步骤:
--使用：操作/签出@v4
-      - uses：操作/设置-java@v4
-        和……一起:
-          分布：temurin分布：temurin
-java版: 21
--用途：gradle/操作/设置-Gradle@v4
-        和……一起:
+permissions:
+  contents: read
+concurrency:
+  group: eightgates-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+        with:
           gradle-version: 8.10.2
-      - 姓名：生成文件并生成
-跑:|
+      - name: Generate Files and Build
+        run: |
           # 生成 Eight Gates 模组源码并构建 JAR
-set-euo管道故障
-RM-rf八门
-mkdir-p八门/src/main/java/com/example/八门/client
-mkdir-p八门/src/main/resources/META-INF
-mkdir-p八门/src/main/resources/assets/八门/lang
-mkdir-p八门/src/main/resources/assets/八门/models/item
-CD八门
-cat>settings.gradle<<'JAVAEOF'
-pluginManagement{
-存储库{
-米avenCentral()
-gradlePluginPortal()
-Maven{url='https://maven.neoforged.net/releases'}
+          set -euo pipefail
+          rm -rf eightgates
+          mkdir -p eightgates/src/main/java/com/example/eightgates/client
+          mkdir -p eightgates/src/main/resources/META-INF
+          mkdir -p eightgates/src/main/resources/assets/eightgates/lang
+          mkdir -p eightgates/src/main/resources/assets/eightgates/models/item
+          cd eightgates
+          cat > settings.gradle << 'JAVAEOF'
+          pluginManagement {
+              repositories {
+                  mavenCentral()
+                  gradlePluginPortal()
+                  maven { url = 'https://maven.neoforged.net/releases' }
               }
           }
-rootProject.name='八门'
-JAVAEOF
-cat>gradle.properties<<'JAVAEOF'
+          rootProject.name = 'eightgates'
+          JAVAEOF
+          cat > gradle.properties << 'JAVAEOF'
           org.gradle.jvmargs=-Xmx3G -Dfile.encoding=UTF-8
-org.gradle.daemon=false
-JAVAEOF
-没有任何的.
-插件{
-ID'net.neoforged.moddev'版本'2.0.78'
+          org.gradle.daemon=false
+          JAVAEOF
+          cat > build.gradle << 'JAVAEOF'
+          plugins {
+              id 'net.neoforged.moddev' version '2.0.78'
           }
-version='1.0.0'
-group='com.example.ightgates'
-基数{
-一个rchivesName='八门'
+          version = '1.0.0'
+          group = 'com.example.eightgates'
+          base {
+              archivesName = 'eightgates'
           }
           java {
               toolchain.languageVersion = JavaLanguageVersion.of(21)
@@ -241,7 +241,8 @@ group='com.example.ightgates'
           import net.minecraft.world.InteractionHand;
           import net.minecraft.world.InteractionResultHolder;
           import net.minecraft.world.entity.player.Player;
-          import net.minecraft.world.item.Item;import net.minecraft.world.item.ItemStack;
+          import net.minecraft.world.item.Item;
+          import net.minecraft.world.item.ItemStack;
           import net.minecraft.world.item.TooltipFlag;
           import net.minecraft.world.level.Level;
 
@@ -490,7 +491,8 @@ group='com.example.ightgates'
                   int current = gateLevelOf(player.getUUID());
                   if (current <= 0) {
                       return;
-          }if (current >= 8) {
+                  }
+                  if (current >= 8) {
                       player.displayClientMessage(Component.literal("死门已开，无法主动关闭！")
                               .withStyle(ChatColor.dead()), true);
                       return;
@@ -739,7 +741,8 @@ group='com.example.ightgates'
                   if (targetId == null) {
                       return;
                   }
-                  Entity raw = level.getEntity(targetId);if (!(raw instanceof LivingEntity living)) {
+                  Entity raw = level.getEntity(targetId);
+                  if (!(raw instanceof LivingEntity living)) {
                       return;
                   }
                   living.setNoGravity(false);
@@ -988,7 +991,8 @@ group='com.example.ightgates'
 
               private static void castNightGuy(ServerPlayer player) {
                   UUID uuid = player.getUUID();
-                  int gate = gateLevelOf(uuid);FinisherAnimState.trigger(uuid, FinisherAnimState.TYPE_NIGHT_GUY, 2000L, gate);
+                  int gate = gateLevelOf(uuid);
+                  FinisherAnimState.trigger(uuid, FinisherAnimState.TYPE_NIGHT_GUY, 2000L, gate);
                   ServerLevel levelObj = player.serverLevel();
                   Vec3 origin = player.position().add(0.0D, eyeHeight(player), 0.0D);
                   LivingEntity locked = findNearest(player, 30.0D);
@@ -1121,7 +1125,7 @@ group='com.example.ightgates'
                   double radius = 4.0D + gate * 0.4D;
                   for (LivingEntity e : level.getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().inflate(radius))) {
                       if (e == player) {
-                          continue;
+                          nue;
                       }
                       Vec3 push = safeDirection(e.position().subtract(center), player.getLookAngle())
                               .scale(1.2D + gate * 0.15D);
@@ -1238,7 +1242,8 @@ group='com.example.ightgates'
                   }
               }
 
-              private static void damageLineCone(ServerPlayer player, Vec3 origin, Vec3 look, double range, double dotThreshold, float damage, double knockback) {for (LivingEntity e : player.level().getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().inflate(range))) {
+              private static void damageLineCone(ServerPlayer player, Vec3 origin, Vec3 look, double range, double dotThreshold, float damage, double knockback) {
+                  for (LivingEntity e : player.level().getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().inflate(range))) {
                       if (e == player) {
                           continue;
                       }
@@ -1488,7 +1493,8 @@ group='com.example.ightgates'
               /**
                * 基线姿势槽位：
                * 0-2 右臂 xyz，3-5 左臂 xyz，6-8 右腿 xyz，9-11 左腿 xyz，
-               * 12-14 身体 xyz，15-17 头部 xyz*/
+               * 12-14 身体 xyz，15-17 头部 xyz
+               */
               private static final int SLOTS = 18;
               private static final Map<UUID, float[]> SAVED_POSE = new HashMap<>();
 
@@ -1735,7 +1741,8 @@ group='com.example.ightgates'
                               float tremor = Mth.sin(elapsed * 0.09F) * 0.03F * (1.0F - thrust);
                               s.rArmX = Mth.lerp(thrust, 0.6F, -1.62F) + tremor;
                               s.lArmX = Mth.lerp(thrust, 0.55F, -1.5F) - tremor;
-                              s.rArmY = Mth.lerp(thrust, -0.75F, -0.1F);s.lArmY = Mth.lerp(thrust, 0.3F, 0.1F);
+                              s.rArmY = Mth.lerp(thrust, -0.75F, -0.1F);
+                              s.lArmY = Mth.lerp(thrust, 0.3F, 0.1F);
                               s.rArmZ = Mth.lerp(thrust, -0.3F, 0.1F);
                               s.lArmZ = -0.1F;
                               s.bodyY = Mth.lerp(thrust, -0.45F, 0.0F);
@@ -1884,7 +1891,8 @@ group='com.example.ightgates'
                           pose.mulPose(Axis.XP.rotationDegrees(-45.0F - punch * 22.0F));
                       }
                       case FinisherAnimState.TYPE_DAYTIME_TIGER -> {
-                          if (p < 0.5F) {pose.translate(dir * 0.08F, -0.05F, 0.14F);
+                          if (p < 0.5F) {
+                              pose.translate(dir * 0.08F, -0.05F, 0.14F);
                               pose.mulPose(Axis.YP.rotationDegrees(-dir * 25.0F * ease(p / 0.5F)));
                           } else {
                               float thrust = ease((p - 0.5F) / 0.5F);
