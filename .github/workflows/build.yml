@@ -3,6 +3,8 @@ name: Build Eight Gates JAR
 on:
   push:
     branches: [main, master]
+    paths:
+      - '.github/workflows/**'
   pull_request:
     branches: [main, master]
   workflow_dispatch:
@@ -20,7 +22,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 21
@@ -31,7 +33,7 @@ jobs:
 
       - name: Generate Files and Build
         run: |
-          # 生成 Eight Gates 模组源码并构建 JAR
+          # 生成 Eight Gates 模组源码 -> 完整性校验 -> 构建 JAR
           set -euo pipefail
           rm -rf eightgates
           mkdir -p eightgates/src/main/java/com/example/eightgates/client
@@ -436,8 +438,7 @@ jobs:
           import net.neoforged.neoforge.server.ServerLifecycleHooks;
           import org.joml.Vector3f;
 
-          import java.util.ArrayDeque;
-          import java.util.ArrayList;
+          import java.util.ArrayDeque;import java.util.ArrayList;
           import java.util.Comparator;
           import java.util.Deque;
           import java.util.List;
@@ -493,7 +494,9 @@ jobs:
                   return value == null ? 0 : value;
               }
 
-              // ================================================================ 开门 / 关门public static void toggleGate(ServerPlayer player) {
+              // ================================================================ 开门 / 关门
+
+              public static void toggleGate(ServerPlayer player) {
                   UUID uuid = player.getUUID();
                   int current = gateLevelOf(uuid);
                   if (current >= 8) {
@@ -791,7 +794,8 @@ jobs:
                   });
 
                   schedule(player, 22, p -> {
-                      ServerLevel lv = p.serverLevel();Vec3 at = p.position();
+                      ServerLevel lv = p.serverLevel();
+                      Vec3 at = p.position();
                       float dmg = 35.0F + gate * 20.0F;
                       for (LivingEntity e : lv.getEntitiesOfClass(LivingEntity.class,
                           p.getBoundingBox().inflate(4.0D))) {
@@ -845,7 +849,7 @@ jobs:
 
                   ServerLevel level = player.serverLevel();
                   Vec3 start = player.position();
-                  level.sendParticles(gateParticle(5), start.x, start.y + 1.0D, start.z,
+                  level.sendParticles(gateParticle(5), start.x, start.y + 1.0D,start.z,
                       40, 0.8D, 0.8D, 0.8D, 0.05D);
                   level.playSound(null, start.x, start.y, start.z,
                       SoundEvents.PLAYER_ATTACK_WEAK, SoundSource.PLAYERS, 1.2F, 0.8F);
@@ -1197,9 +1201,7 @@ jobs:
                       }
                       applyNightGuyDamage(player, e);
                   }
-                  carveCorridor(levelObj, origin, end);
-
-                  // 余震：两圈延迟扩散环，让夜凯收尾有层次
+                  carveCorridor(levelObj, origin, end);// 余震：两圈延迟扩散环，让夜凯收尾有层次
                   for (int ring = 1; ring <= 2; ring++) {
                       final int r = ring;
                       schedule(player, 4 + r * 4, p -> {
@@ -1963,7 +1965,8 @@ jobs:
                                   s.bodyY = 0.4F * c;
                               }
                               s.bodyX = -0.1F * c;
-                              s.headX = -0.12F * c;} else {
+                              s.headX = -0.12F * c;
+                          } else {
                               float punch = ease((phase - 0.34F) / 0.66F);
                               if (rightHand) {
                                   s.rArmX = Mth.lerp(punch, 0.7F, -1.7F);
@@ -2012,8 +2015,7 @@ jobs:
                           float spin = elapsed * 0.028F;
                           s.rArmX = -1.6F + Mth.cos(spin * 2.0F) * 0.4F;
                           s.lArmX = -1.6F - Mth.cos(spin * 2.0F) * 0.4F;
-                          s.rArmY = Mth.sin(spin * 2.0F) * 0.5F;
-                          s.lArmY = -Mth.sin(spin * 2.0F) * 0.5F;
+                          s.rArmY = Mth.sin(spin * 2.0F) * 0.5F;s.lArmY = -Mth.sin(spin * 2.0F) * 0.5F;
                           s.rArmZ = 0.2F;
                           s.lArmZ = -0.2F;
                           s.bodyY = Mth.sin(spin) * 1.1F;
@@ -2190,6 +2192,50 @@ jobs:
             }
           }
           JAVAEOF
+
+          # ---- 源码完整性闸门 ----
+          # 之前 CI 报的 34 个语法错误，根因是工作流文件在复制/网页编辑时丢了一行
+          # （GateManager.java 的 toggleGate 方法签名）。这里先校验 sha256，丢内容立刻点名。
+          python3 - << 'PYEOF'
+          import hashlib, pathlib, sys
+          EXPECT = {
+              'settings.gradle': 'dc423fa59bcf87a6e285d97a8628a0983983da98ae2862dde63aff184f49e699',
+              'gradle.properties': '3e71ee7d0546a1a6ecca01fdbe0ef657df1180fd9d6df55565c59cc98aad86b1',
+              'build.gradle': '22d9f1b6ff9f67140c7a5720da6fc92fc28b1cb6059c94ddabfdf3f37408f526',
+              'src/main/java/com/example/eightgates/EightGatesMod.java': 'd33f463b9888c9b4b00327675466dea24e6171202de113e77048439be4262cee',
+              'src/main/java/com/example/eightgates/ChatColor.java': '0a6776a7b7bd708b325c64f171b8025e1cf58747bd534f4dfab4534f03c5a0b9',
+              'src/main/java/com/example/eightgates/TrainingStore.java': 'c1e4f971f67733f58274e49202f830032d523755f2124dcf47263b894815f4e8',
+              'src/main/java/com/example/eightgates/DumbbellItem.java': '785933f22bce62a4ef260b910005d07f353804f949c5dea36ebedab8ef86dc89',
+              'src/main/java/com/example/eightgates/FinisherAnimState.java': 'dbafdce9fa13c6dace1d18cb089fd728da751b619761854a4e1a9e125322fcda',
+              'src/main/java/com/example/eightgates/GateManager.java': 'a119a56e21c40372f3e2b49f85ff63e6b5640fd50bc197a984a4bb84f8917977',
+              'src/main/java/com/example/eightgates/client/KeyBindings.java': '6fa849e50e136c9b3f80b21ca84e52ca8bc3fe2605319fbd47c6776238003260',
+              'src/main/java/com/example/eightgates/client/ClientEvents.java': 'd54716595ae45013e786846e34efcf5357822b52691057a69625858336c30a14',
+              'src/main/resources/META-INF/neoforge.mods.toml': '6fe8c7a92c8a1fc4eb00a20db0ade8e169f81af74b85fb48471a605bf329e27a',
+              'src/main/resources/pack.mcmeta': 'eb18350321ecf018ca947724385cc91106ab2d2dd00c9fb8c883903f4dfe6886',
+              'src/main/resources/assets/eightgates/lang/zh_cn.json': '1bda851e4adad48043a08290d9e9ded469bc65e459c9bc9121cca2713efda8c1',
+              'src/main/resources/assets/eightgates/lang/en_us.json': 'b14181c639d28498165b922d9a2d2e3e82fb474265087dbb1e76f636327c5a47',
+              'src/main/resources/assets/eightgates/models/item/dumbbell.json': '04df88b49454b2fa6a731c6c710ee652a25649a5b06cb9200cd4adea75e68799',
+          }
+          bad = []
+          for rel, want in EXPECT.items():
+              p = pathlib.Path(rel)
+              if not p.exists():
+                  bad.append((rel, want, 'FILE-MISSING'))
+                  continue
+              got = hashlib.sha256(p.read_bytes()).hexdigest()
+              if got != want:
+                  bad.append((rel, want, got))
+          if bad:
+              print('::error::源码完整性校验失败：工作流文件在复制或网页编辑时被破坏（丢行/改缩进）。')
+              for rel, want, got in bad:
+                  print(f'  {rel}')
+                  print(f'    期望 sha256: {want}')
+                  print(f'    实际 sha256: {got}')
+              print('请重新完整上传本 .yml 文件（git push 或 GitHub 的 Upload files），')
+              print('不要在网页编辑器里粘贴两千多行文本；或改用源码包直接提交真实文件。')
+              sys.exit(1)
+          print('源码完整性校验通过：16 个文件全部一致')
+          PYEOF
 
           gradle build --no-daemon --stacktrace --console=plain
           echo '::group::build/libs'
