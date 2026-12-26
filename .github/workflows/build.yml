@@ -127,7 +127,6 @@ jobs:
           import net.minecraft.util.Mth;
           import net.minecraft.world.entity.LivingEntity;
           import net.minecraft.world.entity.Mob;
-          import net.minecraft.world.entity.Ownable;
           import net.minecraft.world.entity.TamableAnimal;
           import net.minecraft.world.entity.player.Player;
           import net.minecraft.world.food.FoodData;
@@ -221,8 +220,9 @@ jobs:
               private static boolean isValidTarget(ServerPlayer player, LivingEntity e, Vec3 eye, Vec3 look) {
                   if (e == player || !e.isAlive()) return false;
                   if (e instanceof Player) return false;
-                  if (e instanceof TamableAnimal tame && tame.isTame()) return false;
-                  if (e instanceof Ownable ownable && ownable.getOwner() != null) return false;
+                  if (e instanceof TamableAnimal tame) {
+                      if (tame.isTame() || tame.getOwner() != null) return false;
+                  }
 
                   Vec3 center = e.getBoundingBox().getCenter();
                   Vec3 to = center.subtract(eye);
@@ -447,8 +447,8 @@ jobs:
           import com.mojang.math.Axis;
           import net.minecraft.client.Camera;
           import net.minecraft.client.Minecraft;
-          import net.minecraft.client.renderer.LightTexture;import net.minecraft.client.renderer.MultiBufferSource;
-          import net.minecraft.client.renderer.texture.OverlayTexture;
+          import net.minecraft.client.renderer.LightTexture;
+          import net.minecraft.client.renderer.MultiBufferSource;import net.minecraft.client.renderer.texture.OverlayTexture;
           import net.minecraft.server.level.ServerPlayer;
           import net.minecraft.util.Mth;
           import net.minecraft.world.entity.player.Player;
@@ -548,7 +548,9 @@ jobs:
                   }
 
                   pose.popPose();
-                  buffer.endBatch();
+                  if (buffer instanceof MultiBufferSource.BufferSource bs) {
+                      bs.endBatch();
+                  }
               }
 
               @SubscribeEvent
@@ -645,7 +647,9 @@ jobs:
                       }
                   }
 
-                  buffer.endBatch();
+                  if (buffer instanceof MultiBufferSource.BufferSource bs) {
+                      bs.endBatch();
+                  }
               }
           }
           EOF
@@ -705,4 +709,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: puredevour-jar
-          path: puredevour/build/libs/*.jar 
+          path: puredevour/build/libs/*.jar
