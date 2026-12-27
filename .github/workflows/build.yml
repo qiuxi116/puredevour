@@ -2003,6 +2003,12 @@ jobs:
             src/main/java/com/example/eightgates/GateManager.java
           grep -n -e 'Consumer<ServerPlayer>' -e 'action.accept(pending.player)' src/main/java/com/example/eightgates/GateManager.java
           sed -i "s/Consumer action/Consumer$(printf '\074')ServerPlayer$(printf '\076') action/g" src/main/java/com/example/eightgates/GateManager.java
+          # 第二批修补：补 Attribute 的 import；DumbbellItem 改用 ServerLevel 发粒子；ClientEvents 用 InteractionHand 比较
+          sed -i 's/import net\.minecraft\.world\.entity\.ai\.attributes\.AttributeInstance;/import net.minecraft.world.entity.ai.attributes.Attribute;\nimport net.minecraft.world.entity.ai.attributes.AttributeInstance;/' src/main/java/com/example/eightgates/GateManager.java
+          sed -i 's/level\.sendParticles(/sp.serverLevel().sendParticles(/g' src/main/java/com/example/eightgates/DumbbellItem.java
+          sed -i 's/event\.getHand() == HumanoidArm\.RIGHT/event.getHand() == InteractionHand.MAIN_HAND/' src/main/java/com/example/eightgates/client/ClientEvents.java
+          sed -i 's/import net\.minecraft\.world\.entity\.HumanoidArm;/import net.minecraft.world.InteractionHand;\nimport net.minecraft.world.entity.HumanoidArm;/' src/main/java/com/example/eightgates/client/ClientEvents.java
+          grep -n -e 'attributes.Attribute;' -e 'sp.serverLevel().sendParticles' -e 'InteractionHand.MAIN_HAND' src/main/java/com/example/eightgates/GateManager.java src/main/java/com/example/eightgates/DumbbellItem.java src/main/java/com/example/eightgates/client/ClientEvents.java
           gradle build --no-daemon --stacktrace --console=plain
           echo '::group::build/libs'
           ls -la build/libs
