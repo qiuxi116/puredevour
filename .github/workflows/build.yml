@@ -1992,6 +1992,16 @@ jobs:
               }
           }
           JAVAEOF
+          # 构建前修补 GateManager.java：schedule 的回调应为 Consumer<ServerPlayer>，原文件写成了 Runnable
+          sed -i \
+            -e 's/import java\.util\.concurrent\.ConcurrentHashMap;$/import java.util.concurrent.ConcurrentHashMap;\nimport java.util.function.Consumer;/' \
+            -e 's/final Runnable action;/final Consumer<ServerPlayer> action;/' \
+            -e 's/int remaining, Runnable action)/int remaining, Consumer<ServerPlayer> action)/' \
+            -e 's/int delayTicks, Runnable action)/int delayTicks, Consumer<ServerPlayer> action)/' \
+            -e 's/pending\.action\.run();/pending.action.accept(pending.player);/' \
+            -e 's/^\( *\)nue;$/\1continue;/' \
+            src/main/java/com/example/eightgates/GateManager.java
+          grep -n -e 'Consumer<ServerPlayer>' -e 'action.accept(pending.player)' src/main/java/com/example/eightgates/GateManager.java
           gradle build --no-daemon --stacktrace --console=plain
           echo '::group::build/libs'
           ls -la build/libs
