@@ -2009,6 +2009,140 @@ jobs:
           sed -i 's/event\.getHand() == HumanoidArm\.RIGHT/event.getHand() == InteractionHand.MAIN_HAND/' src/main/java/com/example/eightgates/client/ClientEvents.java
           sed -i 's/import net\.minecraft\.world\.entity\.HumanoidArm;/import net.minecraft.world.InteractionHand;\nimport net.minecraft.world.entity.HumanoidArm;/' src/main/java/com/example/eightgates/client/ClientEvents.java
           grep -n -e 'attributes.Attribute;' -e 'sp.serverLevel().sendParticles' -e 'InteractionHand.MAIN_HAND' src/main/java/com/example/eightgates/GateManager.java src/main/java/com/example/eightgates/DumbbellItem.java src/main/java/com/example/eightgates/client/ClientEvents.java
+          python3 - << 'PYEOF'
+          import io
+          path = 'src/main/java/com/example/eightgates/GateManager.java'
+          lines = io.open(path, encoding='utf-8').read().split('\n')
+
+          def find(pred, start):
+              for i in range(start, len(lines)):
+                  if pred(lines[i]):
+                      return i
+              raise SystemExit('PATCH FAILED: pattern not found after line %d' % start)
+
+          # 0) 补两个事件类的 import
+          i = find(lambda l: l.startswith('import net.neoforged.neoforge.event.entity.player.PlayerEvent;'), 0)
+          lines[i + 1:i + 1] = [
+              'import net.neoforged.neoforge.event.entity.living.LivingFallEvent;',
+              'import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;',
+          ]
+
+          # 1) 整段替换 castInitialLotus
+          s = find(lambda l: l.startswith('    private static void castInitialLotus('), 0)
+          e = find(lambda l: l.startswith('    private static void restoreTarget('), s)
+          lines[s:e] = '''    private static void castInitialLotus(ServerPlayer player, int gate) {
+        UUID uuid = player.getUUID();
+        FinisherAnimState.trigger(uuid, FinisherAnimState.TYPE_INITIAL_LOTUS, 2000L, gate);
+        ServerLevel level = player.serverLevel();
+        LivingEntity target = findNearest(player, 4.5D);
+        UUID targetId = null;
+        if (target != null) {
+            targetId = target.getUUID();
+            // 抱住：先定在怀里，之后每 tick 把它锁到玩家身上，跟着一起上天下地
+            target.setDeltaMovement(Vec3.ZERO);
+            target.setPos(player.getX(), player.getY() + 0.9D, player.getZ());
+            if (target instanceof Mob mob) {
+                mob.setNoAi(true);
+            }
+        }
+        // 动作期间：自身免疫摔落伤害与一切冲击伤害（3.5 秒窗口）
+        player.getPersistentData().putLong("eightgates_lotus_until", System.currentTimeMillis() + 3500L);
+        player.getPersistentData().putBoolean("eightgates_lotus_done", false);
+        // 起跳：带着敌人一起冲上天
+        player.setDeltaMovement(0.0D, 1.6D + gate * 0.1D, 0.0D);
+        player.fallDistance = 0.0F;
+        player.hurtMarked = true;
+        level.sendParticles(ParticleTypes.CLOUD, player.getX(), player.getY() + 0.2D, player.getZ(), 20, 0.7D, 0.2D, 0.7D, 0.08D);
+        level.playSound(null, player.getX(), player.getY(), player.getZ(), SoundEvents.PLAYER_ATTACK_STRONG, SoundSource.PLAYERS, 1.0F, 1.1F);
+        final UUID carried = targetId;
+        for (int t = 1; t <= 45; t++) {
+            final int tick = t;
+            schedule(player, t, p -> {
+                if (!p.isAlive()) {
+                    return;
+                }
+                ServerLevel lv = p.serverLevel();
+                Entity raw = carried == null ? null : lv.getEntity(carried);
+                LivingEntity mob = raw instanceof LivingEntity living ? living : null;
+                if (tick % 10 == 4 && mob != null) {
+                    // 空中的膝撞 / 旋转击
+                    mob.hurt(p.damageSources().playerAttack(p), 8.0F + gate * 4.0F);
+                    double a = tick * 0.7D;
+                    lv.sendParticles(ParticleTypes.SWEEP_ATTACK, p.getX() + Math.cos(a) * 0.8D, p.getY() + 1.2D, p.getZ() + Math.sin(a) * 0.8D, 2, 0.0D, 0.0D, 0.0D, 0.0D);
+                    lv.playSound(null, p.getX(), p.getY(), p.getZ(), SoundEvents.PLAYER_ATTACK_SWEEP, SoundSource.PLAYERS, 1.0F, pitch(1.0F + tick * 0.01F));
+                }
+                if (!p.onGround() || tick < 6) {
+                    // 还在空中：把敌人锁在怀里，并清掉自己的下落距离
+                    if (mob != null) {
+                        mob.setPos(p.getX(), p.getY() + 0.9D, p.getZ());
+                        mob.setDeltaMovement(Vec3.ZERO);
+                    }
+                    p.fallDistance = 0.0F;
+                    return;
+                }
+                // 落地：只结算一次
+                if (p.getPersistentData().getBoolean("eightgates_lotus_done")) {
+                    return;
+                }
+                p.getPersistentData().putBoolean("eightgates_lotus_done", true);
+                Vec3 at = p.position();
+                float dmg = 35.0F + gate * 20.0F;
+                for (LivingEntity e : lv.getEntitiesOfClass(LivingEntity.class, p.getBoundingBox().inflate(4.5D))) {
+                    if (e == p) {
+                        continue;
+                    }
+                    boolean slammed = mob != null && e.getUUID().equals(mob.getUUID());
+                    e.hurt(p.damageSources().playerAttack(p), slammed ? dmg * 1.5F : dmg);
+                    Vec3 push = safeDirection(e.position().subtract(at), p.getLookAngle())
+                            .scale(slammed ? 0.6D : 1.6D + gate * 0.1D);
+                    e.setDeltaMovement(push.x, slammed ? 0.2D : 0.6D, push.z);
+                    e.hurtMarked = true;
+                }
+                if (mob instanceof Mob m) {
+                    m.setNoAi(false);
+                }
+                lv.sendParticles(ParticleTypes.EXPLOSION_EMITTER, at.x, at.y + 0.3D, at.z, 2, 1.0D, 0.6D, 1.0D, 0.0D);
+                lv.sendParticles(ParticleTypes.CLOUD, at.x, at.y + 0.2D, at.z, 40, 1.4D, 0.4D, 1.4D, 0.15D);
+                lv.sendParticles(ParticleTypes.SWEEP_ATTACK, at.x, at.y + 1.0D, at.z, 6, 1.2D, 0.5D, 1.2D, 0.0D);
+                lv.playSound(null, at.x, at.y, at.z, SoundEvents.GENERIC_EXPLODE, SoundSource.PLAYERS, 1.2F, 1.1F);
+                lv.playSound(null, at.x, at.y, at.z, SoundEvents.PLAYER_ATTACK_CRIT, SoundSource.PLAYERS, 1.3F, 0.7F);
+                breakBlocksSphere(lv, BlockPos.containing(at.x, at.y, at.z), 2);
+            });
+        }
+        // 兜底：无论如何 3 秒后恢复目标的重力与 AI
+        schedule(player, 60, p -> restoreTarget(p.serverLevel(), carried));
+        player.displayClientMessage(Component.literal("表莲华！").withStyle(ChatColor.skill()), true);
+    }
+'''.split('\n')
+
+          # 2) 在「里莲华」分区前插入两个事件处理器
+          i = find(lambda l: l.startswith('    // ================================================================ 里莲华'), 0)
+          lines[i:i] = '''    // ================================================================ 表莲华期间的自保
+
+    /** 表莲华腾空期间，玩家免疫摔落伤害。 */
+    @SubscribeEvent
+    public static void onLivingFall(LivingFallEvent event) {
+        if (event.getEntity() instanceof ServerPlayer sp && lotusGuard(sp)) {
+            event.setCanceled(true);
+        }
+    }
+
+    /** 表莲华腾空期间，玩家免疫其他一切冲击伤害。 */
+    @SubscribeEvent
+    public static void onIncomingDamage(LivingIncomingDamageEvent event) {
+        if (event.getEntity() instanceof ServerPlayer sp && lotusGuard(sp)) {
+            event.setCanceled(true);
+        }
+    }
+
+    private static boolean lotusGuard(ServerPlayer sp) {
+        return System.currentTimeMillis() < sp.getPersistentData().getLong("eightgates_lotus_until");
+    }
+'''.split('\n')
+
+          io.open(path, 'w', encoding='utf-8').write('\n'.join(lines))
+          print('lotus patch applied')
+          PYEOF
           gradle build --no-daemon --stacktrace --console=plain
           echo '::group::build/libs'
           ls -la build/libs
