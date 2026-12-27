@@ -2172,6 +2172,348 @@ jobs:
           io.open(path, 'w', encoding='utf-8').write('\n'.join(lines))
           print('all patches applied')
           PYEOF
+          python3 - << 'PYEOF'
+          import io
+          find = lambda ls, pred, start: next((k for k in range(start, len(ls)) if pred(ls[k])), -1)
+          need = lambda i, msg: i if i >= 0 else (_ for _ in ()).throw(SystemExit('PATCH FAILED: ' + msg))
+          decode = lambda raw: [('    ' * (len(t) - len(t.lstrip('~')))) + t.lstrip('~') for t in raw]
+          java = lambda text: decode(text.split('\n')[1:-1])
+          # ===== GateManager =====
+          path = 'src/main/java/com/example/eightgates/GateManager.java'
+          lines = io.open(path, encoding='utf-8').read().split('\n')
+          # 1) 新增三张表：夕象连击锁定、夜凯目标
+          i = need(find(lines, lambda l: 'ELEPHANT_END_TIME = new ConcurrentHashMap' in l, 0), 'ELEPHANT_END_TIME')
+          lines[i + 1:i + 1] = java('''
+          ~private static final Map ELEPHANT_LOCK = new ConcurrentHashMap<>();
+          ~private static final Map ELEPHANT_LOCK_HITS = new ConcurrentHashMap<>();
+          ~private static final Map NIGHT_GUY_TARGET = new ConcurrentHashMap<>();
+          ''')
+          # 2) 表莲华落地：伤害范围、击飞、震屏、冲击环、重音
+          s = need(find(lines, lambda l: l.strip() == 'p.getPersistentData().putBoolean("eightgates_lotus_done", true);', 0), 'lotus landing start')
+          e = need(find(lines, lambda l: l.strip() == 'breakBlocksSphere(lv, BlockPos.containing(at.x, at.y, at.z), 2);', s), 'lotus landing end')
+          lines[s:e + 1] = java('''
+          ~~~~p.getPersistentData().putBoolean("eightgates_lotus_done", true);
+          ~~~~Vec3 at = p.position();
+          ~~~~float dmg = 45.0F + gate * 25.0F;
+          ~~~~// 落点大范围震地：怀里的敌人受 1.5 倍伤害，周围敌人受伤并被向上弹起再砸飞
+          ~~~~for (LivingEntity e : lv.getEntitiesOfClass(LivingEntity.class, p.getBoundingBox().inflate(6.0D))) {
+          ~~~~~~~~if (e == p) {
+          ~~~~~~~~~~~~continue;
+          ~~~~~~~~}
+          ~~~~~~~~boolean slammed = mob != null && e.getUUID().equals(mob.getUUID());
+          ~~~~~~~~e.invulnerableTime = 0;
+          ~~~~~~~~e.hurt(p.damageSources().playerAttack(p), slammed ? dmg * 1.5F : dmg);
+          ~~~~~~~~Vec3 push = safeDirection(e.position().subtract(at), p.getLookAngle())
+          ~~~~~~~~~~~~~~~.scale(slammed ? 1.2D : 2.2D + gate * 0.15D);
+          ~~~~~~~~e.setDeltaMovement(push.x, slammed ? 0.9D : 1.1D, push.z);
+          ~~~~~~~~e.hurtMarked = true;
+          ~~~~}
+          ~~~~if (mob instanceof Mob m) {
+          ~~~~~~~~m.setNoAi(false);
+          ~~~~}
+          ~~~~// 打击感：震屏 + 多层爆点 + 地面冲击环 + 低频重音
+          ~~~~FinisherAnimState.shake(650L, 1.6F);
+          ~~~~lv.sendParticles(ParticleTypes.EXPLOSION_EMITTER, at.x, at.y + 0.3D, at.z, 3, 0.8D, 0.4D, 0.8D, 0.0D);
+          ~~~~lv.sendParticles(ParticleTypes.SONIC_BOOM, at.x, at.y + 1.0D, at.z, 1, 0.0D, 0.0D, 0.0D, 0.0D);
+          ~~~~lv.sendParticles(ParticleTypes.CLOUD, at.x, at.y + 0.3D, at.z, 70, 2.2D, 0.5D, 2.2D, 0.28D);
+          ~~~~lv.sendParticles(ParticleTypes.POOF, at.x, at.y + 0.4D, at.z, 30, 1.8D, 0.3D, 1.8D, 0.1D);
+          ~~~~lv.sendParticles(ParticleTypes.ELECTRIC_SPARK, at.x, at.y + 1.0D, at.z, 40, 1.5D, 0.8D, 1.5D, 0.25D);
+          ~~~~DustParticleOptions ring = new DustParticleOptions(new Vector3f(0.6F, 1.0F, 0.6F), 2.4F);
+          ~~~~for (int i = 0; i < 36; i++) {
+          ~~~~~~~~double ang = i * (Math.PI / 18.0D);
+          ~~~~~~~~lv.sendParticles(ring, at.x + Math.cos(ang) * 5.5D, at.y + 0.15D, at.z + Math.sin(ang) * 5.5D, 1, 0.0D, 0.0D, 0.0D, 0.0D);
+          ~~~~}
+          ~~~~lv.playSound(null, at.x, at.y, at.z, SoundEvents.GENERIC_EXPLODE, SoundSource.PLAYERS, 1.6F, 0.8F);
+          ~~~~lv.playSound(null, at.x, at.y, at.z, SoundEvents.WARDEN_IMPACT, SoundSource.PLAYERS, 1.4F, 0.9F);
+          ~~~~lv.playSound(null, at.x, at.y, at.z, SoundEvents.ANVIL_LAND, SoundSource.PLAYERS, 1.2F, 0.7F);
+          ~~~~lv.playSound(null, at.x, at.y, at.z, SoundEvents.PLAYER_ATTACK_CRIT, SoundSource.PLAYERS, 1.5F, 0.6F);
+          ~~~~breakBlocksSphere(lv, BlockPos.containing(at.x, at.y, at.z), gate >= 3 ? 3 : 2);
+          ''')
+          # 3) 表莲华飞行拖尾
+          i = need(find(lines, lambda l: l.strip() == 'p.fallDistance = 0.0F;', 0), 'lotus fallDistance')
+          lines[i + 1:i + 1] = java('''
+          ~~~~~// 飞行拖尾：细密云气让上升与下落更连贯
+          ~~~~~lv.sendParticles(ParticleTypes.CLOUD, p.getX(), p.getY() + 0.3D, p.getZ(), 3, 0.25D, 0.1D, 0.25D, 0.02D);
+          ~~~~~lv.sendParticles(ParticleTypes.SWEEP_ATTACK, p.getX(), p.getY() + 0.8D, p.getZ(), 1, 0.3D, 0.2D, 0.3D, 0.0D);
+          ''')
+          # 4) 夕象：记录每一速打到了谁
+          m = need(find(lines, lambda l: l.startswith('    private static void tickEveningElephant('), 0), 'tickEveningElephant')
+          i = need(find(lines, lambda l: l.strip().startswith('damageLineCone(player, origin, look, range, 0.72D, damage,'), m), 'damageLineCone')
+          lines[i + 1:i + 1] = java('''
+          ~~~~// 记录这一拳打到了谁，用于五速后自动锁定「连续命中」的敌人
+          ~~~~AABB laneBox = player.getBoundingBox().expandTowards(look.scale(range)).inflate(1.2D);
+          ~~~~UUID currentLock = (UUID) ELEPHANT_LOCK.get(uuid);
+          ~~~~boolean lockHit = false;
+          ~~~~LivingEntity fallback = null;
+          ~~~~for (LivingEntity e : levelObj.getEntitiesOfClass(LivingEntity.class, laneBox)) {
+          ~~~~~~~~if (e == player || !e.isAlive()) {
+          ~~~~~~~~~~~~continue;
+          ~~~~~~~~}
+          ~~~~~~~~Vec3 rel = e.position().add(0.0D, e.getBbHeight() * 0.5D, 0.0D).subtract(origin);
+          ~~~~~~~~double along = rel.dot(look);
+          ~~~~~~~~if (along < 0.0D || along > range + 1.0D) {
+          ~~~~~~~~~~~~continue;
+          ~~~~~~~~}
+          ~~~~~~~~if (rel.subtract(look.scale(along)).length() > 2.2D) {
+          ~~~~~~~~~~~~continue;
+          ~~~~~~~~}
+          ~~~~~~~~if (e.getUUID().equals(currentLock)) {
+          ~~~~~~~~~~~~lockHit = true;
+          ~~~~~~~~} else if (fallback == null) {
+          ~~~~~~~~~~~~fallback = e;
+          ~~~~~~~~}
+          ~~~~}
+          ~~~~if (currentLock != null && lockHit) {
+          ~~~~~~~~Integer hits = (Integer) ELEPHANT_LOCK_HITS.get(uuid);
+          ~~~~~~~~ELEPHANT_LOCK_HITS.put(uuid, hits == null ? 2 : hits + 1);
+          ~~~~} else {
+          ~~~~~~~~// 连击中断：换成本次命中的第一个敌人，重新计数
+          ~~~~~~~~ELEPHANT_LOCK.remove(uuid);
+          ~~~~~~~~ELEPHANT_LOCK_HITS.remove(uuid);
+          ~~~~~~~~if (fallback != null) {
+          ~~~~~~~~~~~~ELEPHANT_LOCK.put(uuid, fallback.getUUID());
+          ~~~~~~~~~~~~ELEPHANT_LOCK_HITS.put(uuid, 1);
+          ~~~~~~~~}
+          ~~~~}
+          ''')
+          # 5) 夕象五速结束：自动锁定并进入夜凯
+          a = need(find(lines, lambda l: l.strip() == 'ELEPHANT_STAGE.remove(uuid);', m), 'elephant end start')
+          b = need(find(lines, lambda l: '夕象完成！5 秒内再按 R 发动夜凯' in l, a), 'elephant end message')
+          assert lines[b + 1].strip() == '.withStyle(ChatColor.gold()), true);', 'PATCH FAILED: elephant end tail'
+          lines[a:b + 2] = java('''
+          ~~~~~ELEPHANT_STAGE.remove(uuid);
+          ~~~~~ELEPHANT_TICKS.remove(uuid);
+          ~~~~~ELEPHANT_END_TIME.put(uuid, System.currentTimeMillis());
+          ~~~~~UUID lockedId = (UUID) ELEPHANT_LOCK.get(uuid);
+          ~~~~~Entity lockedRaw = lockedId == null ? null : player.serverLevel().getEntity(lockedId);
+          ~~~~~LivingEntity lockedTarget = lockedRaw instanceof LivingEntity living && living.isAlive() ? living : null;
+          ~~~~~Integer boxedHits = lockedId == null ? null : (Integer) ELEPHANT_LOCK_HITS.get(uuid);
+          ~~~~~ELEPHANT_LOCK.remove(uuid);
+          ~~~~~ELEPHANT_LOCK_HITS.remove(uuid);
+          ~~~~~if (lockedTarget != null && boxedHits != null && boxedHits >= 2 && lockedTarget.distanceTo(player) <= 48.0D) {
+          ~~~~~~~~// 五速打完：自动锁定被连续命中的敌人，直接进入夜凯冲刺
+          ~~~~~~~~ELEPHANT_END_TIME.remove(uuid);
+          ~~~~~~~~NIGHT_GUY_TARGET.put(uuid, lockedTarget.getUUID());
+          ~~~~~~~~player.displayClientMessage(Component.literal("夕象完成！锁定 " + lockedTarget.getName().getString() + " —— 夜凯！")
+          ~~~~~~~~~~~~~~~.withStyle(ChatColor.gold()), true);
+          ~~~~~~~~castNightGuy(player);
+          ~~~~~} else {
+          ~~~~~~~~NIGHT_GUY_TARGET.remove(uuid);
+          ~~~~~~~~player.displayClientMessage(Component.literal("夕象完成！5 秒内再按 R 发动夜凯")
+          ~~~~~~~~~~~~~~~.withStyle(ChatColor.gold()), true);
+          ~~~~~}
+          ''')
+          # 6) 夜凯：冲刺 -> 距离减半 -> 舍身飞踢
+          s = need(find(lines, lambda l: l.startswith('    private static void castNightGuy('), 0), 'castNightGuy')
+          e = need(find(lines, lambda l: l == '    }', s), 'castNightGuy end')
+          lines[s:e + 1] = java('''
+          ~private static void castNightGuy(ServerPlayer player) {
+          ~~UUID uuid = player.getUUID();
+          ~~int gate = gateLevelOf(uuid);
+          ~~FinisherAnimState.trigger(uuid, FinisherAnimState.TYPE_NIGHT_GUY, 2400L, gate);
+          ~~ServerLevel lv = player.serverLevel();
+          ~~// 目标优先级：夕象五速锁定的敌人 > 视线内最近敌人
+          ~~LivingEntity locked = null;
+          ~~UUID lockedId = (UUID) NIGHT_GUY_TARGET.get(uuid);
+          ~~Entity raw = lockedId == null ? null : lv.getEntity(lockedId);
+          ~~if (raw instanceof LivingEntity living && living.isAlive() && living.distanceTo(player) <= 64.0D) {
+          ~~~~locked = living;
+          ~~}
+          ~~NIGHT_GUY_TARGET.remove(uuid);
+          ~~if (locked == null) {
+          ~~~~locked = findNearest(player, 30.0D);
+          ~~}
+          ~~// 冲刺与飞踢期间自身免疫一切伤害
+          ~~player.getPersistentData().putLong("eightgates_lotus_until", System.currentTimeMillis() + 4000L);
+          ~~player.getPersistentData().putBoolean("eightgates_night_kick", false);
+          ~~player.displayClientMessage(Component.literal("夜凯！").withStyle(ChatColor.dead()), true);
+          ~~lv.playSound(null, player.getX(), player.getY(), player.getZ(), SoundEvents.WITHER_AMBIENT, SoundSource.PLAYERS, 1.0F, 1.5F);
+          ~~FinisherAnimState.shake(450L, 1.2F);
+          ~~final DustParticleOptions red = new DustParticleOptions(new Vector3f(1.0F, 0.1F, 0.1F), 2.6F);
+          ~~for (int i = 0; i < 60; i++) {
+          ~~~~double a = Math.random() * Math.PI * 2.0D;
+          ~~~~double r = 0.5D + Math.random() * 1.6D;
+          ~~~~lv.sendParticles(red, player.getX() + Math.cos(a) * r, player.getY() + Math.random() * 2.0D, player.getZ() + Math.sin(a) * r, 1, 0.0D, 0.05D, 0.0D, 0.0D);
+          ~~}
+          ~~final UUID targetId = locked == null ? null : locked.getUUID();
+          ~~final double startDist = locked == null ? 0.0D : Math.max(1.0D, locked.position().distanceTo(player.position()));
+          ~~Vec3 firstDir = player.getLookAngle();
+          ~~if (locked != null) {
+          ~~~~firstDir = safeDirection(locked.position().add(0.0D, locked.getBbHeight() * 0.5D, 0.0D)
+          ~~~~~~~~~~~~.subtract(player.position().add(0.0D, eyeHeight(player), 0.0D)), firstDir);
+          ~~}
+          ~~final Vec3 baseDir = firstDir;
+          ~~for (int t = 1; t <= 14; t++) {
+          ~~~~final int tick = t;
+          ~~~~schedule(player, t, p -> {
+          ~~~~~~if (!p.isAlive() || p.getPersistentData().getBoolean("eightgates_night_kick")) {
+          ~~~~~~~~return;
+          ~~~~~~}
+          ~~~~~~ServerLevel l2 = p.serverLevel();
+          ~~~~~~Entity rawT = targetId == null ? null : l2.getEntity(targetId);
+          ~~~~~~LivingEntity target = rawT instanceof LivingEntity lt ? lt : null;
+          ~~~~~~if (target != null && !target.isAlive()) {
+          ~~~~~~~~target = null;
+          ~~~~~~}
+          ~~~~~~Vec3 from = p.position();
+          ~~~~~~Vec3 dir = baseDir;
+          ~~~~~~if (target != null) {
+          ~~~~~~~~dir = safeDirection(target.position().add(0.0D, target.getBbHeight() * 0.5D, 0.0D)
+          ~~~~~~~~~~~~~~.subtract(from.add(0.0D, eyeHeight(p), 0.0D)), baseDir);
+          ~~~~~~}
+          ~~~~~~double dist = target == null ? Double.MAX_VALUE : target.position().distanceTo(from);
+          ~~~~~~if (target == null && tick >= 8) {
+          ~~~~~~~~dist = 0.0D;
+          ~~~~~~}
+          ~~~~~~p.fallDistance = 0.0F;
+          ~~~~~~if (dist <= startDist * 0.5D || tick >= 14) {
+          ~~~~~~~~// 距离缩短到初始的一半：从冲刺变为舍身飞踢
+          ~~~~~~~~p.getPersistentData().putBoolean("eightgates_night_kick", true);
+          ~~~~~~~~Vec3 kick = dir.scale(2.6D);
+          ~~~~~~~~p.setDeltaMovement(kick.x, Math.max(kick.y, 0.12D), kick.z);
+          ~~~~~~~~p.hurtMarked = true;
+          ~~~~~~~~schedule(p, 2, pp -> nightGuyKick(pp, targetId));
+          ~~~~~~~~return;
+          ~~~~~~}
+          ~~~~~~// 快速冲刺：每 tick 位移约 2.2 格，沿途留下连续拖尾并撞开敌人
+          ~~~~~~Vec3 vel = dir.scale(2.2D);
+          ~~~~~~p.setDeltaMovement(vel.x, vel.y * 0.65D, vel.z);
+          ~~~~~~p.hurtMarked = true;
+          ~~~~~~AABB pathBox = new AABB(from, from.add(vel)).inflate(0.8D);
+          ~~~~~~for (LivingEntity e : l2.getEntitiesOfClass(LivingEntity.class, pathBox)) {
+          ~~~~~~~~if (e == p || !e.isAlive()) {
+          ~~~~~~~~~~continue;
+          ~~~~~~~~}
+          ~~~~~~~~if (target != null && e.getUUID().equals(target.getUUID())) {
+          ~~~~~~~~~~continue;
+          ~~~~~~~~}
+          ~~~~~~~~e.hurt(p.damageSources().playerAttack(p), 60.0F);
+          ~~~~~~~~Vec3 push = safeDirection(e.position().subtract(from), dir).scale(2.0D);
+          ~~~~~~~~e.setDeltaMovement(push.x, 0.6D, push.z);
+          ~~~~~~~~e.hurtMarked = true;
+          ~~~~~~}
+          ~~~~~~for (int i = 0; i <= 6; i++) {
+          ~~~~~~~~Vec3 at = from.add(vel.scale(i / 6.0D));
+          ~~~~~~~~l2.sendParticles(ParticleTypes.DRAGON_BREATH, at.x, at.y + 0.9D, at.z, 2, 0.18D, 0.18D, 0.18D, 0.01D);
+          ~~~~~~~~l2.sendParticles(ParticleTypes.CRIMSON_SPORE, at.x, at.y + 0.9D, at.z, 2, 0.25D, 0.25D, 0.25D, 0.02D);
+          ~~~~~~~~l2.sendParticles(red, at.x, at.y + 0.9D, at.z, 1, 0.2D, 0.2D, 0.2D, 0.03D);
+          ~~~~~~}
+          ~~~~~~l2.playSound(null, from.x, from.y, from.z, SoundEvents.FIREWORK_ROCKET_BLAST, SoundSource.PLAYERS, 0.45F, pitch(1.4F + tick * 0.04F));
+          ~~~~});
+          ~~}
+          ~}
+          ~
+          ~/** 舍身飞踢命中：结算夜凯伤害、贯穿气浪，随后关闭八门。 */
+          ~private static void nightGuyKick(ServerPlayer p, UUID targetId) {
+          ~~if (!p.isAlive()) {
+          ~~~~return;
+          ~~}
+          ~~ServerLevel lv = p.serverLevel();
+          ~~Entity raw = targetId == null ? null : lv.getEntity(targetId);
+          ~~LivingEntity target = raw instanceof LivingEntity living && living.isAlive() ? living : null;
+          ~~Vec3 center = target == null
+          ~~~~~~~~? p.position().add(p.getLookAngle().scale(4.0D))
+          ~~~~~~~~: target.position().add(0.0D, target.getBbHeight() * 0.5D, 0.0D);
+          ~~if (target != null) {
+          ~~~~applyNightGuyDamage(p, target);
+          ~~}
+          ~~for (LivingEntity e : lv.getEntitiesOfClass(LivingEntity.class, p.getBoundingBox().inflate(7.0D))) {
+          ~~~~if (e == p || e == target) {
+          ~~~~~~continue;
+          ~~~~}
+          ~~~~e.invulnerableTime = 0;
+          ~~~~e.hurt(p.damageSources().playerAttack(p), 120.0F);
+          ~~~~Vec3 push = safeDirection(e.position().subtract(center), p.getLookAngle()).scale(3.0D);
+          ~~~~e.setDeltaMovement(push.x, 1.0D, push.z);
+          ~~~~e.hurtMarked = true;
+          ~~}
+          ~~Vec3 origin = p.position().subtract(p.getLookAngle().scale(6.0D));
+          ~~carveCorridor(lv, origin, center);
+          ~~DustParticleOptions red = new DustParticleOptions(new Vector3f(1.0F, 0.1F, 0.1F), 2.8F);
+          ~~DustParticleOptions white = new DustParticleOptions(new Vector3f(1.0F, 0.9F, 0.9F), 2.2F);
+          ~~lv.sendParticles(ParticleTypes.EXPLOSION_EMITTER, center.x, center.y, center.z, 4, 1.5D, 1.0D, 1.5D, 0.0D);
+          ~~lv.sendParticles(ParticleTypes.SONIC_BOOM, center.x, center.y, center.z, 2, 0.6D, 0.4D, 0.6D, 0.0D);
+          ~~lv.sendParticles(ParticleTypes.DRAGON_BREATH, center.x, center.y, center.z, 60, 1.8D, 1.2D, 1.8D, 0.1D);
+          ~~lv.sendParticles(ParticleTypes.CLOUD, center.x, center.y, center.z, 80, 2.5D, 1.0D, 2.5D, 0.3D);
+          ~~for (int i = 0; i < 48; i++) {
+          ~~~~double a = i * (Math.PI / 24.0D);
+          ~~~~lv.sendParticles(red, center.x + Math.cos(a) * 6.0D, center.y + 0.2D, center.z + Math.sin(a) * 6.0D, 1, 0.0D, 0.0D, 0.0D, 0.0D);
+          ~~~~lv.sendParticles(white, center.x + Math.cos(a) * 3.0D, center.y + 0.4D, center.z + Math.sin(a) * 3.0D, 1, 0.0D, 0.0D, 0.0D, 0.0D);
+          ~~}
+          ~~lv.playSound(null, center.x, center.y, center.z, SoundEvents.GENERIC_EXPLODE, SoundSource.PLAYERS, 2.0F, 0.7F);
+          ~~lv.playSound(null, center.x, center.y, center.z, SoundEvents.WARDEN_SONIC_BOOM, SoundSource.PLAYERS, 1.8F, 0.8F);
+          ~~lv.playSound(null, center.x, center.y, center.z, SoundEvents.WARDEN_ROAR, SoundSource.PLAYERS, 1.0F, 1.6F);
+          ~~FinisherAnimState.shake(900L, 2.4F);
+          ~~schedule(p, 6, pp -> {
+          ~~~~ServerLevel l3 = pp.serverLevel();
+          ~~~~Vec3 c = pp.position();
+          ~~~~for (int i = 0; i < 40; i++) {
+          ~~~~~~double a = i * (Math.PI / 20.0D);
+          ~~~~~~l3.sendParticles(red, c.x + Math.cos(a) * 9.0D, c.y + 0.3D, c.z + Math.sin(a) * 9.0D, 1, 0.0D, 0.0D, 0.0D, 0.0D);
+          ~~~~}
+          ~~~~l3.playSound(null, c.x, c.y, c.z, SoundEvents.WARDEN_SONIC_BOOM, SoundSource.PLAYERS, 1.0F, 0.6F);
+          ~~});
+          ~~schedule(p, 10, pp -> endGates(pp, true));
+          ~}
+          ''')
+          # 7) 夕象特效更丝滑：减少单帧爆发，保留连续拖尾
+          i = need(find(lines, lambda l: 'ParticleTypes.CLOUD, impact.x, impact.y, impact.z, 30 + stage * 10' in l, m), 'elephant cloud')
+          lines[i] = lines[i].replace('30 + stage * 10', '20 + stage * 5')
+          i = need(find(lines, lambda l: l.strip() == 'for (int i = 0; i < 40; i++) {', m), 'elephant loop')
+          lines[i] = lines[i].replace('i < 40', 'i < 24')
+          i = need(find(lines, lambda l: 'double dist = (range / 40.0D) * i;' in l, m), 'elephant dist')
+          lines[i] = lines[i].replace('/ 40.0D', '/ 24.0D')
+          i = need(find(lines, lambda l: l.strip() == 'levelObj.sendParticles(waveColor, air.x, air.y, air.z, 2, 0.35D, 0.35D, 0.35D, 0.08D);', m), 'elephant wave')
+          lines[i] = lines[i].replace('2, 0.35D, 0.35D, 0.35D, 0.08D', '1, 0.3D, 0.3D, 0.3D, 0.06D')
+          io.open(path, 'w', encoding='utf-8').write('\n'.join(lines))
+          # ===== FinisherAnimState：镜头震动 =====
+          path = 'src/main/java/com/example/eightgates/FinisherAnimState.java'
+          lines = io.open(path, encoding='utf-8').read().split('\n')
+          e = max(k for k in range(len(lines)) if lines[k] == '}')
+          lines[e:e] = java('''
+          ~
+          ~/** 镜头震动：服务端写入、客户端读取，随时间衰减，用于打击感。 */
+          ~public static volatile long SHAKE_UNTIL = 0L;
+          ~public static volatile long SHAKE_DURATION = 1L;
+          ~public static volatile float SHAKE_AMP = 0.0F;
+          ~
+          ~public static void shake(long durationMs, float amp) {
+          ~~long now = System.currentTimeMillis();
+          ~~if (now < SHAKE_UNTIL && SHAKE_AMP > amp) {
+          ~~~~return;
+          ~~}
+          ~~SHAKE_UNTIL = now + durationMs;
+          ~~SHAKE_DURATION = Math.max(1L, durationMs);
+          ~~SHAKE_AMP = amp;
+          ~}
+          ''')
+          io.open(path, 'w', encoding='utf-8').write('\n'.join(lines))
+          # ===== ClientEvents：镜头震动 =====
+          path = 'src/main/java/com/example/eightgates/client/ClientEvents.java'
+          lines = io.open(path, encoding='utf-8').read().split('\n')
+          i = need(find(lines, lambda l: l == 'import net.neoforged.neoforge.client.event.RenderPlayerEvent;', 0), 'RenderPlayerEvent import')
+          lines[i + 1:i + 1] = ['import net.neoforged.neoforge.client.event.ViewportEvent;']
+          i = need(find(lines, lambda l: l.startswith('    // ================================================================ 第一人称手臂'), 0), 'first person section')
+          lines[i:i] = java('''
+          ~//================================================================ 打击感：镜头震动
+          ~
+          ~@SubscribeEvent
+          ~public static void onCameraAngles(ViewportEvent.ComputeCameraAngles event) {
+          ~~long now = System.currentTimeMillis();
+          ~~if (now >= FinisherAnimState.SHAKE_UNTIL) {
+          ~~~~return;
+          ~~}
+          ~~float remain = (FinisherAnimState.SHAKE_UNTIL - now) / (float) FinisherAnimState.SHAKE_DURATION;
+          ~~float amp = FinisherAnimState.SHAKE_AMP * Mth.clamp(remain, 0.0F, 1.0F);
+          ~~float t = (now % 6283L) * 0.01F;
+          ~~event.setPitch(event.getPitch() + Mth.sin(t * 5.5F) * amp);
+          ~~event.setRoll(event.getRoll() + Mth.sin(t * 4.7F) * amp * 0.6F);
+          ~}
+          ~
+          ''')
+          io.open(path, 'w', encoding='utf-8').write('\n'.join(lines))
+          print('impact + night guy patch applied')
+          PYEOF
           gradle build --no-daemon --stacktrace --console=plain
           echo '::group::build/libs'
           ls -la build/libs
