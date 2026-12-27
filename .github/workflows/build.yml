@@ -2224,7 +2224,7 @@ jobs:
           ~~~~~~~~lv.sendParticles(ring, at.x + Math.cos(ang) * 5.5D, at.y + 0.15D, at.z + Math.sin(ang) * 5.5D, 1, 0.0D, 0.0D, 0.0D, 0.0D);
           ~~~~}
           ~~~~lv.playSound(null, at.x, at.y, at.z, SoundEvents.GENERIC_EXPLODE, SoundSource.PLAYERS, 1.6F, 0.8F);
-          ~~~~lv.playSound(null, at.x, at.y, at.z, SoundEvents.WARDEN_IMPACT, SoundSource.PLAYERS, 1.4F, 0.9F);
+          ~~~~lv.playSound(null, at.x, at.y, at.z, SoundEvents.WARDEN_ATTACK_IMPACT, SoundSource.PLAYERS, 1.4F, 0.9F);
           ~~~~lv.playSound(null, at.x, at.y, at.z, SoundEvents.ANVIL_LAND, SoundSource.PLAYERS, 1.2F, 0.7F);
           ~~~~lv.playSound(null, at.x, at.y, at.z, SoundEvents.PLAYER_ATTACK_CRIT, SoundSource.PLAYERS, 1.5F, 0.6F);
           ~~~~breakBlocksSphere(lv, BlockPos.containing(at.x, at.y, at.z), gate >= 3 ? 3 : 2);
