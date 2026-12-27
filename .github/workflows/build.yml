@@ -2002,6 +2002,7 @@ jobs:
             -e 's/^\( *\)nue;$/\1continue;/' \
             src/main/java/com/example/eightgates/GateManager.java
           grep -n -e 'Consumer<ServerPlayer>' -e 'action.accept(pending.player)' src/main/java/com/example/eightgates/GateManager.java
+          sed -i "s/Consumer action/Consumer$(printf '\074')ServerPlayer$(printf '\076') action/g" src/main/java/com/example/eightgates/GateManager.java
           gradle build --no-daemon --stacktrace --console=plain
           echo '::group::build/libs'
           ls -la build/libs
